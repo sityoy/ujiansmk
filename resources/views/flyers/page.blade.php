@@ -51,16 +51,7 @@
                                 <strong class="session-time">{{ $row['time'] }}</strong>
                                 <span class="session-meta">{{ $row['kind'] }} · {{ $row['duration'] }} menit</span>
                             </td>
-                            <td>
-                                @foreach ($row['rooms'] as $room)
-                                    <div class="room">
-                                        {{ $room['name'] }}
-                                        @if ($row['rooms']->count() > 1)
-                                            <span class="session-meta">{{ $room['rombel'] }}</span>
-                                        @endif
-                                    </div>
-                                @endforeach
-                            </td>
+                            <td>{{ $row['location'] }}</td>
                         </tr>
                     @endforeach
                 </tbody>

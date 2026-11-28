@@ -38,7 +38,6 @@
         .report-sheet th.period { padding: 8px; background: #cbd5e1; font-size: 13px; }
         .num { text-align: center; }
         .location + .location { margin-top: 4px; }
-        .room { display: block; color: #475569; }
         .is-draft { color: #854d0e; font-weight: 700; }
         .note { margin-bottom: 0; color: #475569; }
         tr { break-inside: avoid; }
@@ -165,9 +164,7 @@
                                 <td class="session-subject">{{ $row['subject'] }}</td><td>{{ $row['grade'] }}</td><td>{{ $row['kind'] }}</td>
                                 <td>
                                     @foreach ($row['locations'] as $location)
-                                        <div class="location">{{ $location['campus'] }}
-                                            <!-- <span class="room">{{ $location['rooms'] }}</span> -->
-                                        </div>
+                                        <div class="location">{{ $location }}</div>
                                     @endforeach
                                 </td>
                                 <td class="num">{{ $row['participants'] }}</td>
