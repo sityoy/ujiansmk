@@ -2,7 +2,7 @@
 
 @section('title', 'Peserta Sesi Ujian')
 @section('eyebrow', 'Pemantauan Sesi')
-@section('heading', $session->assessmentSubject->subject->name.' · '.$session->assessmentSubject->schoolClass->name)
+@section('heading', $session->assessmentSubject->subject->name.' · '.($allClasses ? 'Semua Kelas' : $session->assessmentSubject->schoolClass->name))
 
 @section('content')
     @if ($errors->any())
@@ -12,31 +12,44 @@
         $sessionLabels = ['draft' => 'Draf', 'published' => 'Terbit', 'active' => 'Aktif', 'closed' => 'Ditutup'];
         $checkinLabels = ['verified' => 'Terverifikasi', 'review' => 'Perlu diperiksa', 'rejected' => 'Ditolak'];
         $questionCount = $session->assessmentSubject->questions_count;
+        $classLinkFilters = request()->only('q', 'status', 'per_page');
+        $progressUrl = route('operations.sessions.progress', $allClasses ? [$session, 'class' => 'all'] : $session);
     @endphp
     <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
         <a href="{{ route('operations.index') }}" class="text-sm text-cyan-300">← Pelaksanaan ujian</a>
-        @if (in_array(auth()->user()->role->value, ['super_admin', 'committee', 'principal'], true))
+        @if (! $allClasses && in_array(auth()->user()->role->value, ['super_admin', 'committee', 'principal'], true))
             <a href="{{ route('exam-flyers.core-session', $session) }}" target="_blank" rel="noopener" class="rounded-xl border border-emerald-400/30 px-4 py-2 text-sm text-emerald-300">Cetak flyer sesi</a>
         @endif
         <a href="{{ request()->fullUrl() }}" class="rounded-xl border border-white/10 px-4 py-2 text-sm text-slate-300">Muat ulang data</a>
     </div>
     @if ($relatedSessions->count() > 1)
         <nav aria-label="Peserta per rombel pada jadwal bersama" class="mb-5 flex flex-wrap gap-2">
+            <a href="{{ route('operations.sessions.show', [$session, 'class' => 'all', ...$classLinkFilters]) }}" @if ($allClasses) aria-current="page" @endif
+                class="rounded-xl border px-4 py-2 text-sm {{ $allClasses ? 'border-cyan-400/40 bg-cyan-400/10 text-cyan-300' : 'border-white/10 text-slate-400' }}">Semua Kelas</a>
             @foreach ($relatedSessions->sortBy('assessmentSubject.schoolClass.name', SORT_NATURAL) as $related)
-                <a href="{{ route('operations.sessions.show', $related) }}" @if ($related->id === $session->id) aria-current="page" @endif
-                    class="rounded-xl border px-4 py-2 text-sm {{ $related->id === $session->id ? 'border-cyan-400/40 bg-cyan-400/10 text-cyan-300' : 'border-white/10 text-slate-400' }}">{{ $related->assessmentSubject->schoolClass->name }}</a>
+                <a href="{{ route('operations.sessions.show', [$related, ...$classLinkFilters]) }}" @if (!$allClasses && $related->id === $session->id) aria-current="page" @endif
+                    class="rounded-xl border px-4 py-2 text-sm {{ !$allClasses && $related->id === $session->id ? 'border-cyan-400/40 bg-cyan-400/10 text-cyan-300' : 'border-white/10 text-slate-400' }}">{{ $related->assessmentSubject->schoolClass->name }}</a>
             @endforeach
         </nav>
     @endif
     <section class="rounded-3xl border border-cyan-400/20 bg-cyan-400/[0.045] p-6">
         <p class="text-xs uppercase tracking-wider text-cyan-300">{{ $session->assessmentSubject->assessmentPeriod->name }} · {{ $session->assessmentSubject->assessmentPeriod->academicYear->name }}</p>
-        <h2 class="mt-3 text-xl font-semibold">{{ $session->assessmentSubject->subject->name }} · {{ $session->assessmentSubject->schoolClass->name }}</h2>
+        <h2 class="mt-3 text-xl font-semibold">{{ $session->assessmentSubject->subject->name }} · {{ $allClasses ? 'Semua Kelas' : $session->assessmentSubject->schoolClass->name }}</h2>
         <p class="mt-2 text-sm text-slate-300">{{ $session->formattedWindow() }} · {{ $session->duration_minutes }} menit · {{ $sessionLabels[$session->status->value] }}</p>
-        <p class="mt-2 text-sm text-slate-400">{{ $session->campus->name }}{{ $session->room_name ? ' · '.$session->room_name : '' }} · {{ $session->kind->value === 'makeup' ? 'Susulan' : 'Reguler' }} · {{ $questionCount }} soal</p>
+        <p class="mt-2 text-sm text-slate-400">
+            {{ $session->kind->value === 'makeup' ? 'Susulan' : 'Reguler' }} ·
+            @if ($allClasses)
+                {{ $relatedSessions->count() }} rombel
+            @else
+                {{ $session->campus->name }}{{ $session->room_name ? ' · '.$session->room_name : '' }} · {{ $questionCount }} soal
+            @endif
+        </p>
         @if (!$questionCount || !$statistics['total'] || !$session->campus->is_active)
             <p class="mt-4 text-sm text-amber-300">Perlu dilengkapi: {{ collect([!$questionCount ? 'bank soal masih kosong' : null, !$statistics['total'] ? 'belum ada peserta ditempatkan' : null, !$session->campus->is_active ? 'lokasi tidak aktif' : null])->filter()->implode('; ') }}.</p>
         @endif
-        <p class="mt-4 text-xs text-slate-500">Data dimuat {{ now()->format('d/m/Y H:i:s') }} ({{ config('app.timezone') }}). Progres peserta diperbarui otomatis setiap 15 detik saat halaman aktif. Pembaruan terakhir: <span data-progress-updated>{{ now()->format('H:i:s') }}</span>. Absensi sesuai tanggal dan lokasi sesi.</p>
+        <p class="mt-4 text-xs text-slate-500">Pembaruan terakhir {{ now()->format('d/m/Y') }} pukul <span data-progress-updated>{{ now()->format('H:i:s') }}</span>.
+            @if ($session->status->value !== 'closed') Data diperbarui setiap 30 detik saat tab aktif. @endif
+            Absensi sesuai tanggal dan lokasi sesi.</p>
     </section>
 
     <div class="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
@@ -48,15 +61,16 @@
     <section class="mt-6 overflow-hidden rounded-3xl border border-white/10 bg-white/[0.035]">
         <div class="border-b border-white/10 p-5">
             <h2 class="text-lg font-semibold">Peserta yang ditempatkan di sesi ini</h2>
-            <p class="mt-2 text-xs leading-5 text-slate-400">Progres hanya menghitung jawaban yang sudah tersimpan di server. Simpan terakhir bukan indikator online; insiden browser tetap perlu pemeriksaan pengawas. Ringkasan di atas tetap mencakup seluruh sesi meski daftar difilter.</p>
+            <p class="mt-2 text-xs leading-5 text-slate-400">Ringkasan mengikuti kelas yang dipilih. Progres menunjukkan jawaban yang sudah tersimpan. Pilih Muat ulang data untuk melihat riwayat insiden terbaru dan tindakan pengawas.</p>
             <form method="GET" class="mt-4 flex flex-wrap gap-3">
+                @if ($allClasses)<input type="hidden" name="class" value="all">@endif
                 <input name="q" value="{{ $filters['q'] ?? '' }}" maxlength="100" placeholder="Cari nama, NIS, atau NISN" aria-label="Cari peserta" class="min-w-0 flex-1 rounded-xl border border-white/10 bg-slate-950 px-4 py-2.5 text-sm">
                 <select name="status" aria-label="Status peserta" class="rounded-xl border border-white/10 bg-slate-950 px-3 py-2.5 text-sm">
                     <option value="">Semua status</option>
                     @foreach ($statusLabels as $value => $label)<option value="{{ $value }}" @selected(($filters['status'] ?? '') === $value)>{{ $label }}</option>@endforeach
                 </select>
                 <button class="rounded-xl bg-cyan-400 px-4 py-2.5 text-sm font-semibold text-slate-950">Cari</button>
-                <a href="{{ route('operations.sessions.show', $session) }}" class="px-2 py-2.5 text-sm text-slate-400">Reset</a>
+                <a href="{{ route('operations.sessions.show', $allClasses ? [$session, 'class' => 'all'] : $session) }}" class="px-2 py-2.5 text-sm text-slate-400">Reset</a>
             </form>
         </div>
         <div class="overflow-x-auto">
@@ -68,17 +82,20 @@
                             $attempt = $assignment->attempt;
                             $status = $attempt?->status->value ?? $assignment->status->value;
                             if ($status === 'in_progress' && $attempt->security_locked_at) $status = 'locked';
-                            $checkin = $assignment->student->dailyCheckins->first();
+                            $checkin = $assignment->attendance_status;
+                            $rowQuestionCount = $assignment->assessmentSubject->questions_count;
                             $answered = $attempt?->answers_count ?? 0;
                         @endphp
                         <tr data-progress-assignment="{{ $assignment->id }}">
-                            <td class="px-5 py-4"><p class="font-medium text-white">{{ $assignment->student->full_name }}</p><p class="mt-1 text-xs text-slate-500">NIS {{ $assignment->student->student_number }} · NISN {{ $assignment->student->nisn ?: '—' }}</p></td>
-                            <td class="px-5 py-4 text-xs {{ $checkin?->status->value === 'verified' ? 'text-emerald-300' : 'text-amber-300' }}">{{ $checkin ? $checkinLabels[$checkin->status->value] : 'Belum tercatat' }}</td>
+                            <td class="px-5 py-4"><p class="font-medium text-white">{{ $assignment->student->full_name }}</p>
+                                <p class="mt-1 text-xs text-slate-500">{{ $assignment->assessmentSubject->schoolClass->name }}{{ $allClasses && $assignment->examSession->room_name ? ' · '.$assignment->examSession->room_name : '' }} · NIS {{ $assignment->student->student_number }} · NISN {{ $assignment->student->nisn ?: '—' }}</p>
+                            </td>
+                            <td data-progress-attendance class="px-5 py-4 text-xs {{ $checkin === 'verified' ? 'text-emerald-300' : 'text-amber-300' }}">{{ $checkinLabels[$checkin] ?? 'Belum tercatat' }}</td>
                             <td class="px-5 py-4 text-slate-300" data-progress-status>{{ $statusLabels[$status] ?? 'Perlu pemeriksaan' }}</td>
-                            <td class="px-5 py-4 text-slate-300"><p data-progress-label data-progress-total="{{ $questionCount }}" aria-label="{{ $answered }} / {{ $questionCount }} jawaban"><span data-progress-answered>{{ $answered }}</span> / {{ $questionCount }} jawaban</p><progress data-progress-bar value="{{ $answered }}" max="{{ max(1, $questionCount) }}" aria-label="Progres jawaban {{ $assignment->student->full_name }}" class="mt-2 h-2 w-24 accent-cyan-400"></progress></td>
-                            <td class="whitespace-nowrap px-5 py-4 text-xs leading-6 text-slate-400">Mulai: {{ $attempt?->started_at?->format('H:i:s') ?? '—' }}<br>Simpan terakhir: {{ $attempt?->last_seen_at?->format('H:i:s') ?? '—' }}<br>Dikumpulkan: {{ $attempt?->submitted_at?->format('H:i:s') ?? '—' }}</td>
+                            <td class="px-5 py-4 text-slate-300"><p data-progress-label data-progress-total="{{ $rowQuestionCount }}" aria-label="{{ $answered }} / {{ $rowQuestionCount }} jawaban"><span data-progress-answered>{{ $answered }}</span> / {{ $rowQuestionCount }} jawaban</p><progress data-progress-bar value="{{ $answered }}" max="{{ max(1, $rowQuestionCount) }}" aria-label="Progres jawaban {{ $assignment->student->full_name }}" class="mt-2 h-2 w-24 accent-cyan-400"></progress></td>
+                            <td class="whitespace-nowrap px-5 py-4 text-xs leading-6 text-slate-400">Mulai: <span data-progress-started>{{ $attempt?->started_at?->format('H:i:s') ?? '—' }}</span><br>Simpan terakhir: <span data-progress-saved>{{ $attempt?->last_seen_at?->format('H:i:s') ?? '—' }}</span><br>Dikumpulkan: <span data-progress-submitted>{{ $attempt?->submitted_at?->format('H:i:s') ?? '—' }}</span></td>
                             <td class="px-5 py-4 text-slate-300">
-                                <p>{{ $attempt?->score ?? '—' }}</p>
+                                <p data-progress-score>{{ $attempt?->score ?? '—' }}</p>
                                 @if ($attempt && $attempt->grading_status->value !== 'automatic')
                                     <p class="mt-1 text-xs {{ $attempt->grading_status->value === 'graded' ? 'text-emerald-300' : 'text-amber-300' }}">{{ $attempt->grading_status->label() }}</p>
                                     @if (in_array(auth()->user()->role->value, ['super_admin', 'committee', 'teacher'], true))
@@ -118,7 +135,7 @@
                                             <button class="rounded-lg border border-rose-300/40 px-3 py-2 text-xs font-semibold text-rose-200">Reset pelanggaran ke 0</button>
                                         </form>
                                     @endif
-                                    @if ($assignment->security_reset_count < 2 && in_array(auth()->user()->role->value, ['super_admin', 'committee', 'principal'], true) && $session->status->value !== 'closed' && now()->lt($session->ends_at))
+                                    @if ($assignment->security_reset_count < 2 && in_array(auth()->user()->role->value, ['super_admin', 'committee', 'principal'], true) && $assignment->examSession->status->value !== 'closed' && now()->lt($assignment->examSession->ends_at))
                                         <details class="mt-3 border-t border-white/10 pt-3">
                                             <summary class="cursor-pointer text-xs font-semibold text-rose-300">Reset dan ulang pada peserta ini</summary>
                                             <form method="POST" action="{{ route('operations.assignments.reset-attempt', $assignment) }}" class="mt-3 space-y-2" onsubmit="return confirm('Reset ujian peserta ini agar bisa mengulang dari awal? Jawaban dan nilai percobaan aktif akan dikeluarkan dari sesi.')">
@@ -153,23 +170,18 @@
         <p class="mt-5 text-sm text-slate-400">Peserta tidak hadir dapat dipindahkan melalui <a href="{{ route('scheduling.index') }}#peserta-susulan" class="text-cyan-300">Penjadwalan → Peserta Susulan</a>. Penugasan lama dipindahkan, bukan dibuat ganda; siswa yang sudah mulai tidak dapat dipindahkan.</p>
     @endif
 
-    @if ($session->status->value !== 'closed' && $participants->isNotEmpty())
+    @if ($session->status->value !== 'closed')
+        <script src="{{ asset('js/participant-polling.js') }}"></script>
         <script>
             (() => {
-                const rows = [...document.querySelectorAll('[data-progress-assignment]')];
-                const assignmentIds = rows.map((row) => Number(row.dataset.progressAssignment));
                 const labels = @json($statusLabels);
-                const url = new URL(@json(route('operations.sessions.progress', $session)), window.location.origin);
-                assignmentIds.forEach((id) => url.searchParams.append('assignment_ids[]', id));
-                let loading = false;
-
-                const refreshProgress = async () => {
-                    if (loading || document.hidden) return;
-                    loading = true;
-                    try {
-                        const response = await fetch(url, {headers: {'Accept': 'application/json'}});
-                        if (!response.ok) return;
-                        const data = await response.json();
+                const attendanceLabels = @json($checkinLabels);
+                window.startParticipantPolling({
+                    url: @json($progressUrl),
+                    rows: [...document.querySelectorAll('[data-progress-assignment]')],
+                    parameter: 'assignment_ids',
+                    rowKey: 'progressAssignment',
+                    update(data, rows) {
                         Object.entries(data.statistics ?? {}).forEach(([key, value]) => {
                             const element = document.querySelector('[data-progress-stat="' + key + '"]');
                             if (element) element.textContent = value;
@@ -181,8 +193,22 @@
                             const answered = row.querySelector('[data-progress-answered]');
                             const bar = row.querySelector('[data-progress-bar]');
                             if (status) status.textContent = labels[participant.status] ?? 'Perlu pemeriksaan';
+                            const attendance = row.querySelector('[data-progress-attendance]');
+                            if (attendance) {
+                                const verified = participant.attendance === 'verified';
+                                attendance.textContent = attendanceLabels[participant.attendance] ?? 'Belum tercatat';
+                                attendance.classList.toggle('text-emerald-300', verified);
+                                attendance.classList.toggle('text-amber-300', !verified);
+                            }
+                            for (const [field, value] of Object.entries({
+                                started: participant.started_at, saved: participant.last_seen_at,
+                                submitted: participant.submitted_at, score: participant.score,
+                            })) {
+                                const element = row.querySelector('[data-progress-' + field + ']');
+                                if (element) element.textContent = value ?? '—';
+                            }
                             const violations = row.querySelector('[data-progress-violations]');
-                            if (violations) violations.textContent = participant.violations + '/2';
+                            if (violations) violations.textContent = participant.violations + (participant.security_enabled ? '/2' : '');
                             const resets = row.querySelector('[data-reset-used]');
                             if (resets) resets.textContent = 'Pemulihan terpakai ' + participant.reset_used + '/2 · jatah bersama seluruh petugas';
                             if (answered) answered.textContent = participant.answered;
@@ -192,18 +218,8 @@
                         });
                         const updated = document.querySelector('[data-progress-updated]');
                         if (updated) updated.textContent = data.updated_at;
-                    } catch (_) {
-                        // Jaringan sementara terputus: pertahankan data terakhir dan coba lagi nanti.
-                    } finally {
-                        loading = false;
-                    }
-                };
-
-                const timer = setInterval(refreshProgress, 15000);
-                document.addEventListener('visibilitychange', () => {
-                    if (!document.hidden) refreshProgress();
+                    },
                 });
-                window.addEventListener('beforeunload', () => clearInterval(timer), {once: true});
             })();
         </script>
     @endif

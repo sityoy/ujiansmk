@@ -8,6 +8,7 @@ use App\Enums\SessionStatus;
 use App\Enums\UserRole;
 use App\Models\AcademicYear;
 use App\Models\AssessmentPeriod;
+use App\Models\DailyCheckin;
 use App\Models\ExamAssignment;
 use App\Models\ExamAttempt;
 use App\Models\ExamSession;
@@ -16,6 +17,7 @@ use App\Services\Exams\ExamAttemptResetService;
 use App\Services\Exams\ExamSecurityService;
 use App\Services\Exams\ExamSessionService;
 use App\Support\TablePagination;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -94,21 +96,16 @@ class ExamOperationsController extends Controller
             'locked' => 'Terkunci (perlu pengawas)',
         ];
         $filters = $request->validate([
+            'class' => ['nullable', Rule::in(['all'])],
             'q' => ['nullable', 'string', 'max:100'],
             'status' => ['nullable', Rule::in(array_keys($statusLabels))],
         ]);
         $examSession->load(['assessmentSubject.assessmentPeriod.academicYear',
             'assessmentSubject.subject', 'assessmentSubject.schoolClass', 'campus']);
         $examSession->assessmentSubject->loadCount('questions');
-        $roster = $examSession->assignments()->visibleInRoster();
-        $statistics = [
-            'total' => (clone $roster)->count(),
-            'scheduled' => (clone $roster)->whereDoesntHave('attempt')->where('status', AssignmentStatus::Scheduled)->count(),
-            'in_progress' => (clone $roster)->whereHas('attempt', fn ($query) => $query->where('status', AttemptStatus::InProgress))->count(),
-            'submitted' => (clone $roster)->whereHas('attempt', fn ($query) => $query->where('status', AttemptStatus::Submitted))->count(),
-            'locked' => (clone $roster)->whereHas('attempt', fn ($query) => $query->where('status', AttemptStatus::InProgress)->whereNotNull('security_locked_at'))->count(),
-            'absent' => (clone $roster)->whereDoesntHave('attempt')->where('status', AssignmentStatus::Absent)->count(),
-        ];
+        $allClasses = ($filters['class'] ?? null) === 'all';
+        $roster = $this->monitorRoster($request, $examSession, $allClasses);
+        $statistics = $this->monitorStatistics(clone $roster);
         $search = trim($filters['q'] ?? '');
         if ($search !== '') {
             $roster->whereHas('student', fn ($query) => $query->where(fn ($student) => $student
@@ -125,19 +122,17 @@ class ExamOperationsController extends Controller
                 $roster->whereDoesntHave('attempt')->where('status', $status);
             }
         }
-        $participants = $roster->with([
-            'student.dailyCheckins' => fn ($query) => $query
-                ->whereDate('attendance_date', $examSession->starts_at->toDateString())
-                ->where('campus_id', $examSession->campus_id),
+        $participants = $this->withMonitorAttendance($roster)->with([
+            'student', 'examSession', 'assessmentSubject.schoolClass',
+            'assessmentSubject' => fn ($query) => $query->withCount('questions'),
             'attempt' => fn ($query) => $query->withCount('answers')->with(['securityIncidents' => fn ($events) => $events->orderBy('id')]),
             'attemptResets' => fn ($query) => $query->with('performedBy')->latest(),
-        ])->orderBy('id')->paginateForDisplay()->withQueryString();
+        ])->when($allClasses, fn (Builder $query) => $query->orderBy('exam_session_id'))
+            ->orderBy('id')->paginateForDisplay()->withQueryString();
 
         return view('operations.show', [
-            'relatedSessions' => $examSession->scheduleGroup()->with('assessmentSubject.schoolClass')
-                ->when($request->user()->role === UserRole::Teacher, fn ($query) => $query->whereHas(
-                    'assessmentSubject', fn ($component) => $component->where('teacher_user_id', $request->user()->id),
-                ))->get(),
+            'relatedSessions' => $this->monitorSessions($request, $examSession)->with('assessmentSubject.schoolClass')->get(),
+            'allClasses' => $allClasses,
             'session' => $examSession, 'participants' => $participants,
             'statistics' => $statistics, 'filters' => $filters, 'statusLabels' => $statusLabels,
         ]);
@@ -147,22 +142,16 @@ class ExamOperationsController extends Controller
     {
         $this->authorizeSessionAccess($request, $examSession);
         $validated = $request->validate([
-            'assignment_ids' => ['required', 'array', 'max:25'],
+            'class' => ['nullable', Rule::in(['all'])],
+            'assignment_ids' => ['sometimes', 'array', 'max:50'],
             'assignment_ids.*' => ['integer'],
         ]);
 
-        $roster = $examSession->assignments()->visibleInRoster();
-        $statistics = [
-            'total' => (clone $roster)->count(),
-            'scheduled' => (clone $roster)->whereDoesntHave('attempt')->where('status', AssignmentStatus::Scheduled)->count(),
-            'in_progress' => (clone $roster)->whereHas('attempt', fn ($query) => $query->where('status', AttemptStatus::InProgress))->count(),
-            'submitted' => (clone $roster)->whereHas('attempt', fn ($query) => $query->where('status', AttemptStatus::Submitted))->count(),
-            'locked' => (clone $roster)->whereHas('attempt', fn ($query) => $query->where('status', AttemptStatus::InProgress)->whereNotNull('security_locked_at'))->count(),
-            'absent' => (clone $roster)->whereDoesntHave('attempt')->where('status', AssignmentStatus::Absent)->count(),
-        ];
+        $roster = $this->monitorRoster($request, $examSession, ($validated['class'] ?? null) === 'all');
+        $statistics = $this->monitorStatistics(clone $roster);
 
-        $participants = (clone $roster)
-            ->whereIn('id', $validated['assignment_ids'])
+        $participants = $this->withMonitorAttendance($roster)
+            ->whereIn('id', $validated['assignment_ids'] ?? [])
             ->with(['attempt' => fn ($query) => $query->withCount('answers')])
             ->get()
             ->mapWithKeys(function (ExamAssignment $assignment): array {
@@ -174,10 +163,14 @@ class ExamOperationsController extends Controller
 
                 return [(string) $assignment->id => [
                     'status' => $status,
+                    'attendance' => $assignment->attendance_status,
                     'answered' => $attempt?->answers_count ?? 0,
+                    'started_at' => $attempt?->started_at?->format('H:i:s'),
                     'last_seen_at' => $attempt?->last_seen_at?->format('H:i:s'),
+                    'submitted_at' => $attempt?->submitted_at?->format('H:i:s'),
                     'score' => $attempt?->score,
                     'violations' => $attempt?->violation_count ?? 0,
+                    'security_enabled' => (bool) $attempt?->security_enabled,
                     'reset_used' => (int) $assignment->security_reset_count,
                 ]];
             });
@@ -186,7 +179,49 @@ class ExamOperationsController extends Controller
             'statistics' => $statistics,
             'participants' => $participants,
             'updated_at' => now()->format('H:i:s'),
-        ]);
+        ])->header('Cache-Control', 'private, no-store');
+    }
+
+    private function monitorSessions(Request $request, ExamSession $session): Builder
+    {
+        return $session->scheduleGroup()
+            ->when($request->user()->role === UserRole::Teacher, fn (Builder $query) => $query->whereHas(
+                'assessmentSubject', fn (Builder $subject) => $subject->where('teacher_user_id', $request->user()->id),
+            ));
+    }
+
+    private function monitorRoster(Request $request, ExamSession $session, bool $allClasses): Builder
+    {
+        return ExamAssignment::query()->visibleInRoster()->when(
+            $allClasses,
+            fn (Builder $query) => $query->whereIn('exam_session_id', $this->monitorSessions($request, $session)->select('id')),
+            fn (Builder $query) => $query->where('exam_session_id', $session->id),
+        );
+    }
+
+    private function withMonitorAttendance(Builder $roster): Builder
+    {
+        return $roster->addSelect(['attendance_status' => DailyCheckin::query()->select('daily_checkins.status')
+            ->join('exam_sessions', 'exam_sessions.campus_id', '=', 'daily_checkins.campus_id')
+            ->whereColumn('exam_sessions.id', 'exam_assignments.exam_session_id')
+            ->whereColumn('daily_checkins.student_id', 'exam_assignments.student_id')
+            ->whereRaw('DATE(daily_checkins.attendance_date) = DATE(exam_sessions.starts_at)')
+            ->limit(1)]);
+    }
+
+    private function monitorStatistics(Builder $roster): array
+    {
+        $counts = $roster->toBase()
+            ->leftJoin('exam_attempts as current_attempt', 'current_attempt.exam_assignment_id', '=', 'exam_assignments.id')
+            ->selectRaw('COUNT(*) as total')
+            ->selectRaw('COUNT(CASE WHEN current_attempt.id IS NULL AND exam_assignments.status = ? THEN 1 END) as scheduled', [AssignmentStatus::Scheduled->value])
+            ->selectRaw('COUNT(CASE WHEN current_attempt.status = ? THEN 1 END) as in_progress', [AttemptStatus::InProgress->value])
+            ->selectRaw('COUNT(CASE WHEN current_attempt.status = ? THEN 1 END) as submitted', [AttemptStatus::Submitted->value])
+            ->selectRaw('COUNT(CASE WHEN current_attempt.status = ? AND current_attempt.security_locked_at IS NOT NULL THEN 1 END) as locked', [AttemptStatus::InProgress->value])
+            ->selectRaw('COUNT(CASE WHEN current_attempt.id IS NULL AND exam_assignments.status = ? THEN 1 END) as absent', [AssignmentStatus::Absent->value])
+            ->first();
+
+        return array_map('intval', (array) $counts);
     }
 
     public function reviewSecurity(Request $request, ExamAttempt $attempt, ExamSecurityService $security): RedirectResponse

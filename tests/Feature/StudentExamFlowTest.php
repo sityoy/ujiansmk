@@ -1183,7 +1183,9 @@ class StudentExamFlowTest extends TestCase
         $this->travel(1)->days();
         $proctor = User::factory()->create(['role' => UserRole::Proctor]);
         $this->actingAs($proctor)->get(route('operations.sessions.show', $assignment->examSession))
-            ->assertOk()->assertSee('Terverifikasi')->assertDontSee('Belum tercatat');
+            ->assertOk()->assertSee('>Terverifikasi</td>', false)->assertDontSee('>Belum tercatat</td>', false);
+        $this->getJson(route('operations.sessions.progress', [$assignment->examSession, 'assignment_ids' => [$assignment->id]]))
+            ->assertOk()->assertJsonPath('participants.'.$assignment->id.'.attendance', 'verified');
     }
 
     public function test_student_and_teacher_cannot_view_session_roster(): void
