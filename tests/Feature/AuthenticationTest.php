@@ -46,6 +46,21 @@ class AuthenticationTest extends TestCase
             ->assertSee('Selamat datang');
     }
 
+    public function test_login_page_cannot_be_framed_and_web_responses_disable_mime_sniffing(): void
+    {
+        $this->get(route('login'))
+            ->assertOk()
+            ->assertHeader('X-Frame-Options', 'DENY')
+            ->assertHeader('Content-Security-Policy', "frame-ancestors 'none'")
+            ->assertHeader('X-Content-Type-Options', 'nosniff');
+
+        $this->get('/health')
+            ->assertOk()
+            ->assertJsonPath('status', 'ok')
+            ->assertHeader('X-Content-Type-Options', 'nosniff')
+            ->assertHeaderMissing('Content-Security-Policy');
+    }
+
     public function test_students_on_one_school_ip_can_sign_in_while_repeated_guesses_are_limited(): void
     {
         $login = route('login.store');
