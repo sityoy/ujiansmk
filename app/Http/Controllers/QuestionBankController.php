@@ -190,8 +190,8 @@ class QuestionBankController extends Controller
     public function index(Request $request, AssessmentSubject $assessmentSubject): View
     {
         $this->authorizeAccess($request, $assessmentSubject);
-        $rombelNames = $assessmentSubject->questionBankGroup()->with('schoolClass')->get()
-            ->pluck('schoolClass.name')->sort(SORT_NATURAL)->join(', ');
+        $members = $assessmentSubject->questionBankGroup()->with('schoolClass')->get();
+        $rombelNames = $members->pluck('schoolClass.name')->sort(SORT_NATURAL)->join(', ');
         $assessmentSubject = $this->banks->readableComponent($assessmentSubject);
         $assessmentSubject->load(['assessmentPeriod.academicYear', 'subject', 'schoolClass', 'teacher']);
         $questions = $assessmentSubject->questions()->with('context')
@@ -201,14 +201,15 @@ class QuestionBankController extends Controller
         $questionCount = $assessmentSubject->questions()->count();
         $totalPoints = (float) $assessmentSubject->questions()->sum('points');
         $hasAttempts = $assessmentSubject->questionBankGroup()->whereHas('assignments.attempt')->exists();
-        $isLocked = $hasAttempts || $assessmentSubject->assessmentPeriod->coreQuestionDeadlinePassed();
+        $scheduledStart = $this->banks->firstScheduledStart($members->modelKeys());
+        $isLocked = $hasAttempts || $assessmentSubject->assessmentPeriod->coreQuestionDeadlinePassed($scheduledStart);
         $questionTypes = $this->questionTypes($assessmentSubject);
         $gradeLevel = (int) $assessmentSubject->schoolClass->grade_level;
         $availableContexts = $isLocked ? collect() : $this->contexts->available($assessmentSubject->questions());
 
         return view('questions.index', compact(
             'assessmentSubject', 'questions', 'questionCount', 'totalPoints',
-            'isLocked', 'hasAttempts', 'questionTypes', 'gradeLevel', 'rombelNames', 'availableContexts'
+            'isLocked', 'hasAttempts', 'scheduledStart', 'questionTypes', 'gradeLevel', 'rombelNames', 'availableContexts'
         ));
     }
 
@@ -217,8 +218,7 @@ class QuestionBankController extends Controller
         $this->authorizeAccess($request, $assessmentSubject);
         abort_unless($question->assessment_subject_id === $assessmentSubject->id, 404);
         $assessmentSubject->load(['subject', 'assessmentPeriod']);
-        abort_if($assessmentSubject->assessmentPeriod->coreQuestionDeadlinePassed()
-            || $assessmentSubject->questionBankGroup()->whereHas('assignments.attempt')->exists(), 403, 'Bank soal sedang terkunci.');
+        $this->assertCanOpenEditor($assessmentSubject);
 
         return view('questions.edit', [
             'subjectName' => $assessmentSubject->subject->name,
@@ -266,8 +266,7 @@ class QuestionBankController extends Controller
     {
         $this->authorizeAccess($request, $assessmentSubject);
         $assessmentSubject->loadMissing('assessmentPeriod');
-        abort_if($assessmentSubject->assessmentPeriod->coreQuestionDeadlinePassed()
-            || $assessmentSubject->questionBankGroup()->whereHas('assignments.attempt')->exists(), 403, 'Bank soal sedang terkunci.');
+        $this->assertCanOpenEditor($assessmentSubject);
 
         return view('questions.import-pdf', ($prepare ? $prepare() : []) + [
             'title' => $assessmentSubject->subject->name.' · Kelas '.$assessmentSubject->schoolClass->grade_level,
@@ -588,6 +587,13 @@ class QuestionBankController extends Controller
         ];
     }
 
+    private function assertCanOpenEditor(AssessmentSubject $component): void
+    {
+        $scheduledStart = $this->banks->firstScheduledStart($component->questionBankGroup());
+        abort_if($component->assessmentPeriod->coreQuestionDeadlinePassed($scheduledStart), 403, 'Batas pembuatan soal sudah lewat.');
+        abort_if($component->questionBankGroup()->whereHas('assignments.attempt')->exists(), 403, 'Bank soal terkunci karena siswa sudah mulai ujian.');
+    }
+
     private function authorizeAccess(Request $request, AssessmentSubject $component): void
     {
         if ($request->user()->role === UserRole::Teacher) {
@@ -603,10 +609,12 @@ class QuestionBankController extends Controller
         if ($current->assessment_period_id !== $period->id) {
             throw ValidationException::withMessages(['question' => 'Periode bank soal berubah. Muat ulang halaman dan coba lagi.']);
         }
-        if ($period->coreQuestionDeadlinePassed()) {
-            throw ValidationException::withMessages(['question' => 'Batas pembuatan soal sudah lewat. Hubungi Panitia atau Super Admin untuk mengubah batas periode.']);
+        $members = $current->questionBankGroup()->orderBy('id')->lockForUpdate()->get();
+        $scheduledStart = $this->banks->firstScheduledStart($members->modelKeys(), forWrite: true);
+        if ($period->coreQuestionDeadlinePassed($scheduledStart)) {
+            throw ValidationException::withMessages(['question' => 'Batas pembuatan soal sudah lewat. Soal hanya dapat dilihat dan diekspor.']);
         }
 
-        return $current->questionBankGroup()->orderBy('id')->lockForUpdate()->get();
+        return $members;
     }
 }

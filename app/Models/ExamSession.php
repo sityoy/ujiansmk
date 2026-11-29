@@ -53,6 +53,11 @@ class ExamSession extends Model
             ->where('ends_at', '>', now());
     }
 
+    public function scopeSetsQuestionDeadline(Builder $query): Builder
+    {
+        return $query->whereIn('status', [SessionStatus::Published, SessionStatus::Active, SessionStatus::Closed]);
+    }
+
     public function assessmentSubject(): BelongsTo
     {
         return $this->belongsTo(AssessmentSubject::class);

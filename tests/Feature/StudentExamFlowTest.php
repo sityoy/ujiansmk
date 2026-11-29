@@ -310,6 +310,7 @@ class StudentExamFlowTest extends TestCase
     public function test_committee_can_add_questions_to_a_component(): void
     {
         [, $assignment] = $this->makeExam();
+        $this->travelTo($assignment->examSession->starts_at->copy()->subSecond());
         $committee = User::factory()->create(['role' => UserRole::Committee]);
 
         $this->actingAs($committee)
@@ -714,6 +715,7 @@ class StudentExamFlowTest extends TestCase
     public function test_ats_accepts_only_short_answer_and_essay_questions(): void
     {
         [, $assignment] = $this->makeExam();
+        $this->travelTo($assignment->examSession->starts_at->copy()->subSecond());
         $assignment->assessmentSubject->assessmentPeriod->update(['type' => AssessmentType::ATS]);
         ExamQuestion::query()->where('assessment_subject_id', $assignment->assessment_subject_id)->delete();
         $committee = User::factory()->create(['role' => UserRole::Committee]);
@@ -1359,6 +1361,7 @@ class StudentExamFlowTest extends TestCase
     public function test_shared_core_passages_are_grouped_and_numbered_in_the_actual_exam(): void
     {
         [$student, $assignment, [$first, $independent]] = $this->makeExam();
+        $this->travelTo($assignment->examSession->starts_at->copy()->subSecond());
         $bank = $assignment->assessmentSubject;
         $teacher = User::factory()->create(['role' => UserRole::Teacher]);
         $bank->update(['teacher_user_id' => $teacher->id]);
@@ -1397,6 +1400,7 @@ class StudentExamFlowTest extends TestCase
         $this->assertSame($context->image_path, $newContext->image_path);
         $this->assertSame(3, $bank->questions()->where('question_context_id', $newContext->id)->count());
 
+        $this->travelTo($assignment->examSession->starts_at);
         $attempt = $this->startAttempt($assignment);
         $this->actingAs($student)->withSession(['exam_device_token' => str_repeat('a', 64)])
             ->get(route('student.exams.show', $attempt))->assertOk()

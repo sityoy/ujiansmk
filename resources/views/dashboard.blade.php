@@ -17,6 +17,30 @@
         </div>
     </section>
 
+    @if ($questionDeadlines->isNotEmpty())
+        <section class="mt-7 rounded-2xl border border-violet-400/25 bg-violet-400/[0.045] p-5" aria-labelledby="teacher-question-deadlines">
+            <h2 id="teacher-question-deadlines" class="font-semibold text-white">Pemberitahuan batas pembuatan soal</h2>
+            <ul class="mt-3 divide-y divide-white/10">
+                @foreach ($questionDeadlines as ['bank' => $bank, 'deadline' => $deadline, 'closed' => $closed])
+                    @php
+                        $localDeadline = $deadline->copy()->timezone(\App\Models\AssessmentPeriod::CORE_QUESTION_TIMEZONE);
+                    @endphp
+                    <li class="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
+                        <div>
+                            <p class="font-semibold text-white">{{ $bank->subject->name }} · Kelas {{ $bank->schoolClass->grade_level }}</p>
+                            <p class="text-xs text-slate-400">{{ $bank->assessmentPeriod->name }}</p>
+                            <p class="mt-1 {{ $closed ? 'text-amber-300' : 'text-cyan-200' }}">
+                                {{ $closed ? 'Bank soal terkunci' : 'Batas pembuatan soal' }} ·
+                                <time datetime="{{ $localDeadline->toIso8601String() }}">{{ $localDeadline->format('d/m/Y H:i') }} WIB</time>
+                            </p>
+                        </div>
+                        <a href="{{ route('scheduling.questions.index', $bank) }}" class="font-semibold text-violet-300">Buka bank soal →</a>
+                    </li>
+                @endforeach
+            </ul>
+        </section>
+    @endif
+
     <section class="mt-7 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         @php
             $cards = [

@@ -29,6 +29,7 @@ class CoreQuestionBankCatalog
                 'questions as essay_count' => fn ($query) => $query->where('question_type', ExamQuestionType::Essay->value),
                 'questions as short_answer_count' => fn ($query) => $query->where('question_type', ExamQuestionType::ShortAnswer->value),
             ])
+            ->withFirstScheduledExam()
             ->withSum('questions', 'points')
             ->when($teacherId, fn ($query) => $query->where('teacher_user_id', $teacherId))
             ->when($periodId, fn ($query) => $query->where('assessment_period_id', $periodId))
@@ -40,14 +41,10 @@ class CoreQuestionBankCatalog
                 ->orWhereHas('teacher', fn ($query) => $query->where('name', 'like', '%'.$search.'%'))))
             ->latest()
             ->get()
-            ->groupBy(fn (AssessmentSubject $component): string => implode('|', [
-                $component->assessment_period_id,
-                $component->subject_id,
-                $component->schoolClass->grade_level,
-                $component->teacher_user_id ?? 'rombel-'.$component->id,
-            ]))
+            ->groupBy(fn (AssessmentSubject $component) => $component->questionBankGroupingKey())
             ->map(function ($components): AssessmentSubject {
                 $representative = $components->sortByDesc('questions_count')->first();
+                $representative->first_scheduled_exam_at = $components->min('first_scheduled_exam_at');
                 $representative->setAttribute('grade_level', $representative->schoolClass->grade_level);
                 $representative->setAttribute('rombel_names', $components->pluck('schoolClass.name')->sort(SORT_NATURAL)->join(', '));
 
