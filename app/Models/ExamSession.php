@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Enums\SessionKind;
 use App\Enums\SessionStatus;
+use App\Support\ExamSchedule;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Builder;
@@ -24,9 +25,7 @@ class ExamSession extends Model
 
     public function formattedWindow(): string
     {
-        $endFormat = $this->starts_at->isSameDay($this->ends_at) ? 'H:i' : 'd/m/Y H:i';
-
-        return $this->starts_at->format('d/m/Y H:i').'–'.$this->ends_at->format($endFormat);
+        return ExamSchedule::window($this->starts_at, $this->ends_at);
     }
 
     protected function casts(): array

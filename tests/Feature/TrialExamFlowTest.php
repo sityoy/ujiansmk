@@ -107,6 +107,7 @@ class TrialExamFlowTest extends TestCase
         $this->assertSame('1234567890', $attempt->participant_identifier);
         $this->get(route('tryout.show', [$trial, $attempt]))
             ->assertOk()
+            ->assertHeader('Cache-Control', 'no-store, private')
             ->assertSee('Pengamanan sama dengan Ujian Inti')
             ->assertSee('Pelanggaran 0/2')
             ->assertSee('Peserta Uji Coba')
@@ -1026,6 +1027,25 @@ class TrialExamFlowTest extends TestCase
         $this->assertSame($location->id, $trial->refresh()->trial_location_id);
     }
 
+    public function test_trial_entry_shows_both_days_of_the_access_window_without_changing_its_duration(): void
+    {
+        [$trial] = $this->makeTrial();
+        $trial->update([
+            'starts_at' => '2026-11-05 22:00:00',
+            'ends_at' => '2026-11-06 01:00:00',
+        ]);
+
+        $entry = route('tryout.entry', $trial);
+        $start = route('tryout.start', $trial);
+        $this->get($entry)->assertOk()
+            ->assertSee('Kamis, 5 November 2026 · 22.00–Jumat, 6 November 2026 · 01.00 WIB')
+            ->assertSee('60 menit')
+            ->assertDontSee($start);
+
+        $this->travelTo(Carbon::parse('2026-11-05 22:00:00'));
+        $this->get($entry)->assertOk()->assertSee($start);
+    }
+
     public function test_simulation_attendance_checks_the_radius_and_gates_start_in_the_same_browser(): void
     {
         [$trial] = $this->makeTrial();
@@ -1040,6 +1060,9 @@ class TrialExamFlowTest extends TestCase
         $inside = [...$credentials, 'latitude' => -6.2, 'longitude' => 106.8, 'accuracy_meters' => 12];
 
         $this->get(route('tryout.entry', $trial))->assertOk()
+            ->assertSee('Jadwal akses belum ditetapkan')
+            ->assertHeader('Cache-Control', 'no-store, private')
+            ->assertHeader('Referrer-Policy', 'same-origin')
             ->assertSee('Sekolah Simulasi')->assertSee($attendance)
             ->assertSeeInOrder(['Absensi lokasi sebelum ujian', 'Waktu ujian belum berjalan saat Anda absen', 'Jika absensi gagal', 'Anda berada di lokasi ujian yang benar', 'Panduan jika absensi gagal'])
             ->assertSee('Ambil Lokasi &amp; Absen Simulasi', false)

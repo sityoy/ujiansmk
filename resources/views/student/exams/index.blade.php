@@ -107,7 +107,7 @@
                             :title="$state === 'waiting' ? 'Menunggu jadwal' : null" :message="$attendanceReason" class="w-full" />
                     @elseif ($hasCheckin && $state === 'waiting')
                         <x-attendance-feedback state="pending" title="Menunggu jadwal"
-                            :message="'Absensi sudah terverifikasi. Ujian dapat dimulai pukul '.$session->starts_at->format('H:i').'.'" class="w-full" />
+                            :message="'Absensi sudah terverifikasi. Ujian dapat dimulai pukul '.$session->starts_at->copy()->timezone('Asia/Jakarta')->format('H.i').' WIB.'" class="w-full" />
                     @endif
                 </div>
             </article>

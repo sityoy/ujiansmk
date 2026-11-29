@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\UserRole;
+use App\Support\ExamSchedule;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -12,6 +13,11 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 #[Fillable(['assessment_subject_id', 'trial_question_bank_id', 'trial_location_id', 'title', 'slug', 'access_code', 'duration_minutes', 'starts_at', 'ends_at', 'is_active'])]
 class TrialExam extends Model
 {
+    public function formattedWindow(): string
+    {
+        return ExamSchedule::window($this->starts_at, $this->ends_at);
+    }
+
     protected function casts(): array
     {
         return [
