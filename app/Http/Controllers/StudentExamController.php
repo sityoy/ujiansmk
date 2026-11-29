@@ -16,6 +16,7 @@ use App\Services\Attendance\AttendanceAvailability;
 use App\Services\Exams\ExamAttemptService;
 use App\Services\Exams\ExamSecurityService;
 use App\Services\Exams\StudentQuestionSections;
+use App\Support\ExamSchedule;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -30,9 +31,10 @@ class StudentExamController extends Controller
         $student = $this->student($request);
         $student->loadMissing('schoolClass');
         $checkin = $student->dailyCheckins()->whereDate('attendance_date', now()->toDateString())->first();
-        $order = ['working' => 0, 'ready' => 0, 'checkin' => 0, 'locked' => 0, 'waiting' => 1];
+        $nowWib = now(ExamSchedule::TIMEZONE)->locale('id');
+        $today = $nowWib->toDateString();
 
-        $exams = $student->examAssignments()
+        $assignmentsByDate = $student->examAssignments()
             ->with([
                 'assessmentSubject' => fn ($component) => $component->with(['assessmentPeriod', 'subject'])
                     ->withExists([
@@ -42,6 +44,20 @@ class StudentExamController extends Controller
                 'attempt',
             ])
             ->get()
+            ->groupBy(fn (ExamAssignment $assignment): string => $assignment->examSession->scheduleDate())
+            ->sortKeys();
+
+        $scheduleDays = [$today => $nowWib->isoFormat('dddd, D MMMM YYYY')];
+        foreach ($assignmentsByDate as $date => $assignments) {
+            $scheduleDays[$date] ??= $assignments->first()->examSession->starts_at->copy()
+                ->timezone(ExamSchedule::TIMEZONE)->locale('id')->isoFormat('dddd, D MMMM YYYY');
+        }
+
+        $requestedDate = $request->query('date');
+        $selectedDate = is_string($requestedDate) && isset($scheduleDays[$requestedDate]) ? $requestedDate : $today;
+        $hasAssignedExams = $assignmentsByDate->isNotEmpty();
+        $order = ['working' => 0, 'ready' => 0, 'checkin' => 0, 'locked' => 0, 'waiting' => 1];
+        $exams = $assignmentsByDate->get($selectedDate, collect())
             ->map(function (ExamAssignment $assignment) use ($attendance, $checkin, $attempts): array {
                 $reason = $attendance->reason($assignment, $checkin);
 
@@ -53,7 +69,7 @@ class StudentExamController extends Controller
                 fn (array $a, array $b) => $a['assignment']->examSession->starts_at <=> $b['assignment']->examSession->starts_at,
             ]);
 
-        return view('student.exams.index', compact('student', 'exams', 'checkin'));
+        return view('student.exams.index', compact('student', 'exams', 'checkin', 'today', 'scheduleDays', 'selectedDate', 'hasAssignedExams'));
     }
 
     private function portalState(ExamAssignment $assignment, ?DailyCheckin $checkin, ?string $attendanceReason, ExamAttemptService $attempts): string

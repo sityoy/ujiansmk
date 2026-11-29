@@ -6,10 +6,12 @@ use Carbon\CarbonInterface;
 
 final class ExamSchedule
 {
+    public const TIMEZONE = 'Asia/Jakarta';
+
     public static function window(?CarbonInterface $startsAt, ?CarbonInterface $endsAt): string
     {
-        $start = $startsAt?->copy()->timezone('Asia/Jakarta')->locale('id');
-        $end = $endsAt?->copy()->timezone('Asia/Jakarta')->locale('id');
+        $start = $startsAt?->copy()->timezone(self::TIMEZONE)->locale('id');
+        $end = $endsAt?->copy()->timezone(self::TIMEZONE)->locale('id');
         $format = 'dddd, D MMMM YYYY [·] HH.mm';
 
         if ($start && $end) {

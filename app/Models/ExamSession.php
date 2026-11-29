@@ -23,6 +23,11 @@ class ExamSession extends Model
 
     public const MAX_DURATION_MINUTES = 600;
 
+    public function scheduleDate(): string
+    {
+        return $this->starts_at->copy()->timezone(ExamSchedule::TIMEZONE)->toDateString();
+    }
+
     public function formattedWindow(): string
     {
         return ExamSchedule::window($this->starts_at, $this->ends_at);

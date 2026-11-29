@@ -99,6 +99,46 @@ class StudentExamFlowTest extends TestCase
         $this->assertSame(2, $attempt->fresh()->correct_answers);
     }
 
+    public function test_student_schedule_defaults_to_today_and_filters_by_exact_date_in_wib(): void
+    {
+        [$user, $assignment] = $this->makeExam();
+
+        foreach (['Tambahan Hari Ini' => now()->addHours(2), 'Jumat Berikutnya' => now()->addWeek()] as $mapel => $start) {
+            $subject = Subject::create(['code' => Str::slug($mapel), 'name' => $mapel, 'is_active' => true]);
+            $component = $assignment->assessmentSubject->replicate();
+            $component->subject()->associate($subject);
+            $component->save();
+            $session = $assignment->examSession->replicate()->fill([
+                'starts_at' => $start, 'ends_at' => $start->copy()->addMinutes(90),
+            ]);
+            $session->assessmentSubject()->associate($component);
+            $session->save();
+            $otherAssignment = $assignment->replicate();
+            $otherAssignment->assessmentSubject()->associate($component);
+            $otherAssignment->examSession()->associate($session);
+            $otherAssignment->save();
+        }
+
+        $index = route('student.exams.index');
+        $nextFriday = route('student.exams.index', ['date' => '2026-09-11']);
+        $this->actingAs($user)->get($index)->assertOk()
+            ->assertSee('Hari ini')
+            ->assertSee('Jumat, 4 September 2026')->assertSee('Jumat, 11 September 2026')
+            ->assertSee($nextFriday)->assertSeeInOrder(['Informatika', 'Tambahan Hari Ini'])
+            ->assertDontSee('Jumat Berikutnya');
+        $this->get($nextFriday)->assertOk()->assertViewHas('selectedDate', '2026-09-11')->assertSee('Jumat Berikutnya')
+            ->assertDontSee('Tambahan Hari Ini')->assertDontSee('Informatika')
+            ->assertDontSee('data-core-attendance', false)->assertDontSee('Mulai ujian sekarang?');
+        $this->get(route('student.exams.index', ['date' => ['2026-09-11']]))
+            ->assertOk()->assertSee('Informatika')->assertDontSee('Jumat Berikutnya');
+
+        $this->travelTo(Carbon::parse('2026-09-04 17:00:00', 'UTC'));
+        $this->get($index)->assertOk()
+            ->assertSee('Sabtu, 5 September 2026')
+            ->assertSee('Tidak ada jadwal ujian untuk hari ini.')
+            ->assertSee($nextFriday)->assertDontSee('Informatika');
+    }
+
     public function test_student_can_check_in_start_autosave_and_submit_an_exam(): void
     {
         [$user, $assignment, $questions] = $this->makeExam();
@@ -501,7 +541,7 @@ class StudentExamFlowTest extends TestCase
         $start = route('student.exams.start', $assignment);
         $this->actingAs($user)->get($index)->assertOk()->assertSee('data-state="pending"', false);
         $coords = ['latitude' => -6.2000000, 'longitude' => 106.8166660, 'accuracy_meters' => 10];
-        $anchor = $index.'#attendance-'.$assignment->id;
+        $anchor = route('student.exams.index', ['date' => $assignment->examSession->scheduleDate()]).'#attendance-'.$assignment->id;
         $failed = $this->from($index)->post($store, [...$coords, 'latitude' => -6.21])->assertRedirect($anchor)
             ->assertSessionHasErrors('location', null, 'attendance')->assertSessionHas('attendance_assignment_id', $assignment->id);
         $this->withCookie(config('session.cookie'), $failed->getCookie(config('session.cookie'))->getValue());
