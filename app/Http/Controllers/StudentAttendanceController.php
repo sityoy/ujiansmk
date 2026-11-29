@@ -39,7 +39,9 @@ class StudentAttendanceController extends Controller
 
     private function backToAssignment(ExamAssignment $assignment): RedirectResponse
     {
-        return redirect()->to(route('student.exams.index').'#attendance-'.$assignment->id);
+        return redirect()->to(route('student.exams.index', [
+            'date' => $assignment->examSession->scheduleDate(),
+        ]).'#attendance-'.$assignment->id);
     }
 
     private function verifyAttendance(Request $request, ExamAssignment $assignment, DailyCheckinService $checkins): void

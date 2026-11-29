@@ -22,6 +22,22 @@
         <div>
             <h2 id="core-exam-schedule-title" class="text-xl font-semibold text-white">Jadwal Ujian Inti</h2>
         </div>
+        @if ($hasAssignedExams)
+            <nav aria-label="Pilih tanggal ujian" class="flex flex-wrap gap-2">
+                @foreach ($scheduleDays as $date => $label)
+                    <a href="{{ route('student.exams.index', ['date' => $date]) }}"
+                        @if ($date === $selectedDate) aria-current="page" @endif
+                        @class([
+                            'rounded-xl border px-4 py-2.5 text-sm font-semibold',
+                            'border-cyan-400 bg-cyan-400 text-slate-950' => $date === $selectedDate,
+                            'border-white/10 bg-white/[0.045] text-slate-300 hover:border-cyan-400' => $date !== $selectedDate,
+                        ])>
+                        @if ($date === $today) <span class="block text-xs">Hari ini</span> @endif
+                        <span>{{ $label }}</span>
+                    </a>
+                @endforeach
+            </nav>
+        @endif
         @if ($exams->isNotEmpty())
             <details id="core-exam-rules" class="rounded-2xl border border-white/10 p-3">
                 <summary class="cursor-pointer px-2 py-1 text-sm font-semibold text-cyan-300">Aturan dan panduan ujian</summary>
@@ -112,7 +128,9 @@
                 </div>
             </article>
         @empty
-            <div class="rounded-3xl border border-dashed border-white/10 p-12 text-center text-sm text-slate-500">Belum ada ujian yang ditugaskan kepada Anda.</div>
+            <div class="rounded-3xl border border-dashed border-white/10 p-12 text-center text-sm text-slate-500">
+                {{ $hasAssignedExams ? 'Tidak ada jadwal ujian untuk hari ini. Pilih tanggal lain untuk melihat jadwal Anda.' : 'Belum ada ujian yang ditugaskan kepada Anda.' }}
+            </div>
         @endforelse
     </section>
 
