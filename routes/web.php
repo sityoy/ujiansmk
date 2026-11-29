@@ -220,7 +220,7 @@ Route::middleware(['auth', 'active'])->group(function (): void {
     });
 
     Route::get('/tryouts/{trialExam}/progress', [TrialExamController::class, 'progress'])
-        ->middleware('role:super_admin,committee,teacher,proctor,principal')
+        ->middleware(['role:super_admin,committee,teacher,proctor,principal', 'throttle:6,1,monitor-trial'])
         ->name('tryouts.progress');
     Route::get('/tryouts/participants/switch', [TrialExamController::class, 'switchParticipants'])
         ->middleware('role:super_admin,committee,teacher,proctor,principal')

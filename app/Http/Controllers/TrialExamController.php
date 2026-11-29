@@ -57,11 +57,14 @@ class TrialExamController extends Controller
         $this->authorizeMonitor($request, $trialExam);
 
         $filters = $request->validate([
+            'class_id' => ['nullable', 'integer', 'min:1'],
             'q' => ['nullable', 'string', 'max:100'],
             'status' => ['nullable', Rule::in(['not_started', 'in_progress', 'locked', 'submitted'])],
         ]);
         $attempts = $trialExam->currentAttempts()->withCount('securityIncidents')->get();
         $rows = $this->participantRows($trialExam, $request->user(), $attempts);
+        $classes = $rows->pluck('student.schoolClass')->unique('id')->sortBy('name', SORT_NATURAL);
+        $rows = $rows->when($filters['class_id'] ?? null, fn (Collection $rows, $classId) => $rows->where('student.school_class_id', (int) $classId));
         $statistics = $this->participantStatistics($rows);
 
         $search = trim((string) ($filters['q'] ?? ''));
@@ -81,7 +84,7 @@ class TrialExamController extends Controller
             ->load(['securityIncidents' => fn ($query) => $query->orderBy('id')]);
 
         return view('tryouts.participants', compact(
-            'trialExam', 'participants', 'statistics', 'filters'
+            'trialExam', 'participants', 'statistics', 'filters', 'classes'
         ) + [
             'trialsByGrade' => $this->examsByGradeAndSubject(TrialExam::query()
                 ->visibleToMonitor($request->user())->with('questionBank.subject')->get())
@@ -130,19 +133,23 @@ class TrialExamController extends Controller
         $trialExam->load(['questionBank.subject', 'assessmentSubject']);
         $this->authorizeMonitor($request, $trialExam);
         $validated = $request->validate([
+            'class_id' => ['nullable', 'integer', 'min:1'],
+            'summary_only' => ['sometimes', 'boolean'],
             'student_ids' => ['sometimes', 'required', 'array', 'max:50'],
             'student_ids.*' => ['integer'],
         ]);
 
-        $attempts = $trialExam->currentAttempts()->withCount('securityIncidents')->get();
-        $rows = $this->participantRows($trialExam, $request->user(), $attempts);
+        $attempts = $trialExam->currentAttempts()->get();
+        $rows = $this->participantRows($trialExam, $request->user(), $attempts, (int) ($validated['class_id'] ?? 0));
         $statistics = $this->participantStatistics($rows);
         $requested = isset($validated['student_ids']) ? array_flip($validated['student_ids']) : null;
+        $visibleRows = $request->boolean('summary_only') ? collect() : $rows
+            ->filter(fn (array $row): bool => $requested === null || isset($requested[$row['student']->id]));
+        $attempts->whereIn('id', $visibleRows->pluck('attempt.id')->filter()->all())->loadCount('securityIncidents');
 
         $canRestart = $this->canRestart($request->user());
         $canGrade = $this->canGrade($request->user());
-        $participants = $rows
-            ->filter(fn (array $row): bool => $requested === null || isset($requested[$row['student']->id]))
+        $participants = $visibleRows
             ->mapWithKeys(function (array $row) use ($canRestart, $canGrade, $trialExam): array {
                 $attempt = $row['attempt'];
 
@@ -604,13 +611,14 @@ class TrialExamController extends Controller
         ])->header('Cache-Control', 'private, no-store');
     }
 
-    private function participantRows(TrialExam $trialExam, User $user, Collection $attempts): Collection
+    private function participantRows(TrialExam $trialExam, User $user, Collection $attempts, int $classId = 0): Collection
     {
         $students = $this->activeRoster([$trialExam->questionBank->grade_level])
             ->when($user->role === UserRole::Teacher, fn ($query) => $query->whereIn('school_class_id', AssessmentSubject::query()
                 ->where('assessment_period_id', $trialExam->assessmentSubject->assessment_period_id)
                 ->where('subject_id', $trialExam->assessmentSubject->subject_id)
                 ->where('teacher_user_id', $user->id)->select('school_class_id')))
+            ->when($classId, fn (Builder $query) => $query->where('school_class_id', $classId))
             ->get();
 
         return $this->matchParticipants($students, $attempts);

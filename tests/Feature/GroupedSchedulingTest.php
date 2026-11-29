@@ -62,6 +62,15 @@ class GroupedSchedulingTest extends TestCase
                 ->assertOk()->assertSee($assignment->student->full_name);
         }
 
+        $this->get(route('operations.sessions.show', [$sessions[1], 'class' => 'all']))
+            ->assertOk()->assertSee('Semua Kelas')->assertSee('Peserta X-1')
+            ->assertSee('Peserta X-2')->assertSee('Peserta X-3')->assertDontSee('Peserta XI-1')
+            ->assertViewHas('statistics', fn ($stats) => $stats['total'] === 3);
+        $visible = $sessions[1]->assignments()->sole();
+        $this->getJson(route('operations.sessions.progress', [$sessions[0], 'class' => 'all', 'assignment_ids' => [$visible->id]]))
+            ->assertOk()->assertJsonPath('statistics.total', 3)
+            ->assertJsonPath('participants.'.$visible->id.'.status', 'scheduled');
+
         $this->post(route('scheduling.assign-class', [$components[0], $sessions[0]]))->assertSessionHasNoErrors();
         $this->post(route('scheduling.sessions.store'), $data)->assertSessionHasErrors('starts_at');
         $this->assertDatabaseCount('exam_sessions', 3);
@@ -386,6 +395,12 @@ class GroupedSchedulingTest extends TestCase
 
         $this->actingAs($components[0]->teacher)->get(route('operations.sessions.show', $regular[0]))
             ->assertOk()->assertDontSee('href="'.route('operations.sessions.show', $regular[2]).'"', false);
+        $this->get(route('operations.sessions.show', [$regular[0], 'class' => 'all']))
+            ->assertOk()->assertSee('Peserta X-1')->assertSee('Peserta X-2')->assertDontSee('Peserta X-3');
+        $otherAssignment = $makeup[2]->assignments()->sole();
+        $this->getJson(route('operations.sessions.progress', [$makeup[0], 'class' => 'all', 'assignment_ids' => [$otherAssignment->id]]))
+            ->assertOk()->assertJsonPath('statistics.total', 0)
+            ->assertJsonMissingPath('participants.'.$otherAssignment->id);
         $this->get(route('operations.sessions.show', $regular[2]))->assertForbidden();
         $this->patch(route('operations.sessions.status', $regular[0]), ['status' => 'active'])->assertForbidden();
     }

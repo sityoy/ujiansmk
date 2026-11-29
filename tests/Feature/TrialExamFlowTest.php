@@ -892,6 +892,17 @@ class TrialExamFlowTest extends TestCase
         $this->startTrial($trial, ['participant_identifier' => '1234567890', 'access_code' => 'SJR-SMKBHG'])->assertRedirect();
         $attempt = TrialAttempt::firstOrFail();
         $this->postJson(route('tryout.incident', [$trial, $attempt]), ['category' => 'tab_hidden', 'event_id' => (string) Str::uuid()])->assertOk();
+        $proctor = User::factory()->create(['role' => UserRole::Proctor]);
+        $this->actingAs($proctor)->get(route('tryouts.participants', $trial))->assertOk()
+            ->assertSee('Semua Kelas')->assertSee('Siswa Di Luar Kelas Guru')->assertSee('Peserta Uji Coba')
+            ->assertViewHas('statistics', fn ($stats) => $stats['total'] === 2);
+        $this->get(route('tryouts.participants', [$trial, 'class_id' => $otherClass->id]))->assertOk()
+            ->assertSee('Siswa Di Luar Kelas Guru')->assertDontSee('data-trial-student="'.$attempt->student_id.'"', false)
+            ->assertViewHas('statistics', fn ($stats) => $stats['total'] === 1);
+        $this->getJson(route('tryouts.progress', [$trial, 'class_id' => $otherClass->id, 'student_ids' => [$attempt->student_id, $other->id]]))
+            ->assertOk()->assertJsonPath('statistics.total', 1)
+            ->assertJsonPath('participants.'.$other->id.'.status', 'not_started')
+            ->assertJsonMissingPath('participants.'.$attempt->student_id);
         $this->actingAs($teacher)->get(route('tryouts.participants', $trial))->assertOk()->assertSee('Berpindah tab/aplikasi')->assertDontSee('Siswa Di Luar Kelas Guru')->assertDontSee('Reset ke 0/2');
         $this->get(route('tryouts.progress', [$trial, 'student_ids' => [$attempt->student_id, $other->id]]))->assertOk()->assertJsonMissingPath('participants.'.$other->id);
         $this->post(route('tryouts.attempts.reset-violations', [$trial, $attempt]), ['reason' => 'Guru mencoba mengubah pelanggaran.'])->assertForbidden();
