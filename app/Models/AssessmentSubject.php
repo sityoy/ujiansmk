@@ -56,6 +56,22 @@ class AssessmentSubject extends Model
             ->whereHas('schoolClass', fn ($classes) => $classes->where('grade_level', $this->schoolClass->grade_level));
     }
 
+    public function questionBankGroupingKey(): string
+    {
+        return implode('|', [
+            $this->assessment_period_id,
+            $this->subject_id,
+            $this->schoolClass->grade_level,
+            $this->teacher_user_id ?? 'rombel-'.$this->id,
+        ]);
+    }
+
+    public function scopeWithFirstScheduledExam(Builder $query): Builder
+    {
+        return $query->withMin(['examSessions as first_scheduled_exam_at' => fn (Builder $sessions) => $sessions->setsQuestionDeadline()], 'starts_at')
+            ->withCasts(['first_scheduled_exam_at' => 'immutable_datetime']);
+    }
+
     public function questions(): HasMany
     {
         return $this->hasMany(ExamQuestion::class)->orderBy('position');

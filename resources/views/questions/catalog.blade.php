@@ -67,25 +67,10 @@
             @if ($selectedPeriod->core_question_deadline_at)
                 <x-core-question-deadline :period="$selectedPeriod" class="mt-2 text-sm" />
             @else
-                <p class="mt-2 text-sm text-slate-400">Belum ada batas waktu pembuatan soal untuk periode ini.</p>
+                <p class="mt-2 text-sm text-slate-400">Belum ada batas waktu khusus untuk periode ini. Bank soal mengikuti waktu mulai sesi resmi pertama.</p>
             @endif
             @if ($canManageDeadline)
-                <form method="POST" action="{{ route('question-bank.deadline.update', $selectedPeriod) }}" class="mt-4">
-                    @csrf @method('PATCH')
-                    <div class="flex flex-wrap items-end gap-3">
-                        <label class="block text-sm text-slate-300" for="core-question-deadline">Tanggal dan jam penutupan (WIB)
-                            <input id="core-question-deadline" type="datetime-local" name="core_question_deadline_at" step="60"
-                                value="{{ old('core_question_deadline_at', $selectedPeriod->core_question_deadline_at?->timezone(\App\Models\AssessmentPeriod::CORE_QUESTION_TIMEZONE)->format('Y-m-d\TH:i')) }}"
-                                aria-describedby="core-question-deadline-help"
-                                class="mt-2 block w-full rounded-xl border border-white/10 bg-slate-950/70 px-3 py-2.5 text-sm">
-                        </label>
-                        <button type="submit" class="rounded-xl bg-violet-400 px-4 py-2.5 text-sm font-semibold text-slate-950">Simpan batas</button>
-                    </div>
-                    @error('core_question_deadline_at', 'questionDeadline')
-                        <p role="alert" class="mt-2 text-sm text-rose-300">{{ $message }}</p>
-                    @enderror
-                    <p id="core-question-deadline-help" class="mt-2 text-xs leading-6 text-slate-400">Tambah, edit, dan hapus soal ditutup pada jam ini. Kosongkan lalu simpan untuk menghapus batas waktu.</p>
-                </form>
+                <x-core-question-deadline-form :period="$selectedPeriod" />
             @endif
         </section>
     @elseif ($canManageDeadline && $periods->isNotEmpty())
@@ -153,10 +138,11 @@
                             <tr>
                                 <td class="px-3 py-4 text-slate-200">{{ $component->teacher?->name ?? 'Belum ditetapkan' }}</td>
                                 <td class="px-3 py-4"><p class="font-semibold text-white">{{ $component->subject->name }}</p><p class="mt-1 text-xs text-slate-400">{{ $component->assessmentPeriod->name }} · {{ $component->assessmentPeriod->academicYear->name }}</p>
-                                    @unless ($selectedPeriod)
-                                        @php($bankPeriod = $component->assessmentPeriod)
-                                        <x-core-question-deadline :period="$bankPeriod" class="mt-1 text-xs" />
-                                    @endunless
+                                    @php
+                                        $bankPeriod = $component->assessmentPeriod;
+                                        $bankStart = $component->first_scheduled_exam_at;
+                                    @endphp
+                                    <x-core-question-deadline :period="$bankPeriod" :scheduled-start="$bankStart" class="mt-1 text-xs" />
                                 </td>
                                 <td class="px-3 py-4 text-slate-300">Kelas {{ $component->grade_level }}<p class="mt-1 text-xs text-slate-400">{{ $component->rombel_names }}</p></td>
                                 <td class="px-3 py-4 text-center">{{ $component->pg_count }}</td><td class="px-3 py-4 text-center">{{ $component->essay_count }}</td><td class="px-3 py-4 text-center">{{ $component->short_answer_count }}</td>
@@ -182,10 +168,11 @@
                     <p class="mt-1 text-sm text-slate-400">Kelas {{ $component->grade_level }} · {{ $component->assessmentPeriod->name }}</p>
                     <p class="mt-1 text-xs text-slate-500">{{ $component->assessmentPeriod->academicYear->name }} · Total bobot {{ number_format((float) ($component->questions_sum_points ?? 0), 2, ',', '.') }}</p>
                     <p class="mt-2 text-xs text-slate-400">Rombel {{ $component->rombel_names }}</p>
-                    @unless ($selectedPeriod)
-                        @php($bankPeriod = $component->assessmentPeriod)
-                        <x-core-question-deadline :period="$bankPeriod" class="mt-2 text-xs" />
-                    @endunless
+                    @php
+                        $bankPeriod = $component->assessmentPeriod;
+                        $bankStart = $component->first_scheduled_exam_at;
+                    @endphp
+                    <x-core-question-deadline :period="$bankPeriod" :scheduled-start="$bankStart" class="mt-2 text-xs" />
                     @if (auth()->user()->role->value !== 'teacher')
                         <p class="mt-3 text-xs text-slate-500">Guru: {{ $component->teacher?->name ?? 'belum ditetapkan' }}</p>
                     @endif

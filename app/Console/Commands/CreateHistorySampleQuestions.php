@@ -6,6 +6,7 @@ use App\Enums\AssessmentType;
 use App\Enums\ExamQuestionType;
 use App\Models\AssessmentPeriod;
 use App\Models\AssessmentSubject;
+use App\Services\Exams\CoreQuestionBank;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 
@@ -15,7 +16,7 @@ class CreateHistorySampleQuestions extends Command
 
     protected $description = 'Memasukkan 30 contoh soal pilihan ganda Sejarah Indonesia dengan opsi A-E';
 
-    public function handle(): int
+    public function handle(CoreQuestionBank $banks): int
     {
         if (! $this->argument('assessment_subject_id')) {
             $components = AssessmentSubject::query()
@@ -83,9 +84,11 @@ class CreateHistorySampleQuestions extends Command
 
         $questions = $this->questions();
 
-        $created = DB::transaction(function () use ($component, $questions): bool {
+        $created = DB::transaction(function () use ($component, $questions, $banks): bool {
             $period = AssessmentPeriod::query()->lockForUpdate()->findOrFail($component->assessment_period_id);
-            if ($period->coreQuestionDeadlinePassed()) {
+            $members = $component->questionBankGroup()->orderBy('id')->lockForUpdate()->get();
+            $scheduledStart = $banks->firstScheduledStart($members->modelKeys(), forWrite: true);
+            if ($period->coreQuestionDeadlinePassed($scheduledStart)) {
                 return false;
             }
 

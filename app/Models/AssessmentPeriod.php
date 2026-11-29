@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Enums\AssessmentType;
 use App\Enums\PeriodStatus;
 use App\Enums\Semester;
+use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -38,9 +39,16 @@ class AssessmentPeriod extends Model
         ];
     }
 
-    public function coreQuestionDeadlinePassed(): bool
+    public function coreQuestionDeadline(?CarbonInterface $scheduledStart = null): ?CarbonInterface
     {
-        return $this->core_question_deadline_at?->lessThanOrEqualTo(now()) ?? false;
+        $configured = $this->core_question_deadline_at;
+
+        return $configured && (! $scheduledStart || $configured->lte($scheduledStart)) ? $configured : $scheduledStart;
+    }
+
+    public function coreQuestionDeadlinePassed(?CarbonInterface $scheduledStart = null): bool
+    {
+        return $this->coreQuestionDeadline($scheduledStart)?->lte(now()) ?? false;
     }
 
     public function academicYear(): BelongsTo

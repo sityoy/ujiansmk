@@ -4,7 +4,11 @@ namespace App\Services\Exams;
 
 use App\Models\AssessmentSubject;
 use App\Models\ExamQuestion;
+use App\Models\ExamSession;
+use Carbon\CarbonInterface;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Collection as SupportCollection;
 use Illuminate\Validation\ValidationException;
 
 class CoreQuestionBank
@@ -12,6 +16,34 @@ class CoreQuestionBank
     public function readableComponent(AssessmentSubject $component): AssessmentSubject
     {
         return $component->questions()->exists() ? $component : ($this->findSource($component) ?? $component);
+    }
+
+    public function firstScheduledStart(Builder|array $components, bool $forWrite = false): ?CarbonInterface
+    {
+        $sessions = ExamSession::query()->setsQuestionDeadline()
+            ->whereIn('assessment_subject_id', $components instanceof Builder ? $components->select('assessment_subjects.id') : $components);
+
+        return $sessions->when($forWrite, fn (Builder $query) => $query->sharedLock())
+            ->orderBy('starts_at')->first(['starts_at'])?->starts_at;
+    }
+
+    public function teacherDeadlines(int $teacherId): SupportCollection
+    {
+        return AssessmentSubject::query()->where('teacher_user_id', $teacherId)
+            ->whereHas('assessmentPeriod.academicYear', fn (Builder $year) => $year->where('is_active', true))
+            ->with(['assessmentPeriod', 'schoolClass', 'subject'])
+            ->withFirstScheduledExam()
+            ->get()
+            ->groupBy(fn (AssessmentSubject $component) => $component->questionBankGroupingKey())
+            ->map(function (Collection $members): array {
+                $bank = $members->first();
+                $date = $bank->assessmentPeriod->coreQuestionDeadline($members->min('first_scheduled_exam_at'));
+
+                return ['bank' => $bank, 'deadline' => $date, 'closed' => $date?->lte(now())];
+            })
+            ->filter(fn (array $entry) => $entry['deadline'] !== null)
+            ->sortBy('deadline')
+            ->values();
     }
 
     public function synchronize(Collection $group, string $errorKey = 'question'): void

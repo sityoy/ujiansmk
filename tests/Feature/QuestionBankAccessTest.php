@@ -10,6 +10,8 @@ use App\Enums\UserRole;
 use App\Models\AcademicYear;
 use App\Models\AssessmentPeriod;
 use App\Models\AssessmentSubject;
+use App\Models\Campus;
+use App\Models\ExamSession;
 use App\Models\SchoolClass;
 use App\Models\Subject;
 use App\Models\User;
@@ -355,6 +357,59 @@ XML);
         $this->actingAs($committee)->from($catalog)->patch($update, [$input => ''])->assertSessionHasNoErrors();
         $this->assertNull($period->fresh()->core_question_deadline_at);
         $this->actingAs($teacher)->delete(route('scheduling.questions.destroy', [$assigned, $question]))->assertSessionHasNoErrors();
+    }
+
+    public function test_official_start_locks_a_shared_bank_and_notifies_only_its_teacher(): void
+    {
+        $this->withoutVite();
+        [$teacher, $otherTeacher, $assigned, $other] = $this->makeComponents();
+        $period = $assigned->assessmentPeriod;
+        $class = $assigned->schoolClass->replicate()->fill(['name' => 'X-2']);
+        $class->save();
+        $sibling = $assigned->replicate()->fill(['school_class_id' => $class->id]);
+        $sibling->save();
+        $campus = Campus::create(['name' => 'Sekolah', 'latitude' => -6.2, 'longitude' => 106.8]);
+
+        $this->travelTo(Carbon::parse('2026-09-01 07:59:59', 'Asia/Jakarta'));
+        $attributes = ['campus_id' => $campus->id, 'kind' => 'regular', 'duration_minutes' => 60];
+        ExamSession::create([...$attributes, 'assessment_subject_id' => $assigned->id, 'status' => 'draft',
+            'starts_at' => now()->subHours(2), 'ends_at' => now()->subHour()]);
+        ExamSession::create([...$attributes, 'assessment_subject_id' => $sibling->id, 'status' => 'published',
+            'starts_at' => now()->addSecond(), 'ends_at' => now()->addSecond()->addHour()]);
+
+        $scheduling = route('scheduling.index');
+        $this->actingAs(User::factory()->create(['role' => UserRole::Committee]))->get($scheduling)->assertOk()
+            ->assertSee('Batas pembuatan soal')->assertSee(route('question-bank.deadline.update', $period));
+        $this->from($scheduling)->patch(route('question-bank.deadline.update', $period), ['core_question_deadline_at' => '2026-09-01T09:00'])
+            ->assertRedirect($scheduling)->assertSessionHasNoErrors();
+
+        $store = route('scheduling.questions.store', $assigned);
+        $payload = ['question_type' => 'short_answer', 'question_text' => 'Soal sebelum sesi dimulai.', 'points' => 3];
+        $this->actingAs($teacher)->get(route('dashboard'))->assertOk()
+            ->assertSee('Pemberitahuan batas pembuatan soal')->assertSee('01/09/2026 08:00 WIB')
+            ->assertDontSee('Bank soal terkunci');
+        $this->post($store, $payload)->assertSessionHasNoErrors();
+        $question = $assigned->questions()->sole();
+
+        $this->travel(1)->second();
+        $this->get(route('dashboard'))->assertOk()->assertSeeInOrder([
+            'Pemberitahuan batas pembuatan soal', 'Informatika · Kelas 10', 'Bank soal terkunci', '01/09/2026 08:00 WIB',
+        ])->assertDontSee('Bahasa Indonesia');
+        $this->get(route('question-bank.index', ['period_id' => $period->id]))->assertOk()
+            ->assertSee('01/09/2026 08:00 WIB')->assertSee('Ditutup');
+        $this->get(route('scheduling.questions.index', $assigned))->assertOk()
+            ->assertSee('Batas pembuatan soal sudah lewat')->assertDontSee('Simpan soal');
+        $this->get(route('scheduling.questions.edit', [$assigned, $question]))->assertForbidden();
+        $this->get(route('scheduling.questions.pdf-import.form', $assigned))->assertForbidden();
+        $this->post($store, $payload)->assertSessionHasErrors('question');
+        $this->put(route('scheduling.questions.update', [$assigned, $question]), $payload)->assertSessionHasErrors('question');
+        $this->delete(route('scheduling.questions.destroy', [$assigned, $question]))->assertSessionHasErrors('question');
+        $this->get(route('scheduling.questions.pdf', $assigned))->assertOk();
+        $this->assertSame($payload['question_text'], $assigned->questions()->sole()->question_text);
+
+        $this->actingAs($otherTeacher)->get(route('dashboard'))->assertOk()
+            ->assertSee('01/09/2026 09:00 WIB')->assertDontSee('Informatika')->assertDontSee('Bank soal terkunci');
+        $this->post(route('scheduling.questions.store', $other), $payload)->assertSessionHasNoErrors();
     }
 
     public function test_deleting_questions_renumbers_remaining_questions_without_gaps(): void

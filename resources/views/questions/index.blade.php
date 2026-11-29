@@ -16,7 +16,7 @@
         <h2 class="mt-2 text-2xl font-semibold text-white">{{ $assessmentSubject->subject->name }} · Kelas {{ $gradeLevel }}</h2>
         <p class="mt-2 text-sm text-slate-400">{{ $assessmentSubject->assessmentPeriod->academicYear->name }} · {{ $questionCount }} soal · Total bobot {{ number_format($totalPoints, 2, ',', '.') }}</p>
         <p class="mt-2 text-xs text-cyan-200">Rombel {{ $rombelNames }} · Guru {{ $assessmentSubject->teacher?->name ?? "belum ditetapkan" }}</p>
-        <x-core-question-deadline :period="$assessmentSubject->assessmentPeriod" class="mt-3 text-sm" />
+        <x-core-question-deadline :period="$assessmentSubject->assessmentPeriod" :scheduled-start="$scheduledStart" class="mt-3 text-sm" />
         @if (auth()->user()->role !== \App\Enums\UserRole::Teacher)
             <a href="{{ route('question-bank.index', ['period_id' => $assessmentSubject->assessment_period_id]) }}#batas-pembuatan-soal" class="mt-2 inline-block text-xs font-semibold text-violet-300">Atur batas pembuatan soal periode ini</a>
         @endif
@@ -34,7 +34,7 @@
     @if ($hasAttempts)
         <p class="mt-3 text-sm text-amber-300">Bank soal terkunci karena sudah ada siswa yang mulai ujian. Isi dan bobot soal dipertahankan untuk menjaga konsistensi nilai reguler dan susulan.</p>
     @elseif ($isLocked)
-        <p class="mt-3 text-sm text-amber-300">Batas pembuatan soal sudah lewat. Hubungi Panitia atau Super Admin untuk mengubah batas periode.</p>
+        <p class="mt-3 text-sm text-amber-300">Batas pembuatan soal sudah lewat. Penambahan, pengeditan, dan penghapusan soal ditutup. Hubungi Panitia jika perlu bantuan.</p>
     @endif
 
     <div @class(['mt-6 grid items-start gap-6', 'xl:grid-cols-[420px_minmax(0,1fr)]' => ! $isLocked])>
