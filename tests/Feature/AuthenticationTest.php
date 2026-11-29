@@ -52,6 +52,7 @@ class AuthenticationTest extends TestCase
             ->assertOk()
             ->assertHeader('X-Frame-Options', 'DENY')
             ->assertHeader('Content-Security-Policy', "frame-ancestors 'none'")
+            ->assertHeader('Referrer-Policy', 'same-origin')
             ->assertHeader('X-Content-Type-Options', 'nosniff');
 
         $this->get('/health')

@@ -16,6 +16,12 @@ class SetBrowserSecurityHeaders
         if (str_starts_with(strtolower($response->headers->get('Content-Type', '')), 'text/html')) {
             $response->headers->set('X-Frame-Options', 'DENY');
             $response->headers->set('Content-Security-Policy', "frame-ancestors 'none'", replace: false);
+            $response->headers->set('Referrer-Policy', 'same-origin');
+
+            if ($request->routeIs('student.exams.*', 'tryout.*')) {
+                $response->headers->addCacheControlDirective('private');
+                $response->headers->addCacheControlDirective('no-store');
+            }
         }
 
         return $response;

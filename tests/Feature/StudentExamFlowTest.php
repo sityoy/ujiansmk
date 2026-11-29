@@ -346,10 +346,10 @@ class StudentExamFlowTest extends TestCase
 
         $attempt = $this->startAttempt($assignment);
         $this->actingAs($student)->withSession(['exam_device_token' => str_repeat('a', 64)]);
-        $this->get(route('student.exams.index'))->assertOk()->assertSee('04/09/2026 09:50–10:35 · 45 menit');
+        $this->get(route('student.exams.index'))->assertOk()->assertSee('Jumat, 4 September 2026 · 09.50–10.35 WIB · 45 menit');
         $show = route('student.exams.show', $attempt);
         $this->get($show)->assertOk()
-            ->assertSee('04/09/2026 09:50–10:35 · 45 menit')
+            ->assertSee('Jumat, 4 September 2026 · 09.50–10.35 WIB · 45 menit')
             ->assertSee('datetime="'.$endsAt->toIso8601String().'">10:35', false)
             ->assertSee('remainingAtLoad = 2100000', false);
         $this->putJson(route('student.exams.answer', [$attempt, $questions[0]]), ['answer' => 'A'])->assertOk();
@@ -508,7 +508,7 @@ class StudentExamFlowTest extends TestCase
         $this->get($index)->assertOk()->assertSee('data-state="error"', false)->assertSee('melewati radius')->assertDontSee($start);
         $this->from($index)->post($store, $coords)->assertRedirect($anchor)->assertSessionHasNoErrors();
         $this->get($index)->assertOk()->assertSee('data-exam-state="waiting"', false)->assertSee('data-state="pending"', false)->assertSee('Menunggu jadwal')
-            ->assertSee('Absensi sudah terverifikasi. Ujian dapat dimulai pukul 10:20.')->assertDontSee($start);
+            ->assertSee('Absensi sudah terverifikasi. Ujian dapat dimulai pukul 10.20 WIB.')->assertDontSee($start);
         $this->travel(20)->minutes();
         $this->get($index)->assertOk()->assertSee('data-state="success"', false)->assertSee($start);
     }
@@ -530,6 +530,8 @@ class StudentExamFlowTest extends TestCase
         $attempt = $this->startAttempt($assignment);
         $response = $this->actingAs($user)->withSession(['exam_device_token' => str_repeat('a', 64)])
             ->get(route('student.exams.show', $attempt))->assertOk()
+            ->assertHeader('Cache-Control', 'no-store, private')
+            ->assertHeader('Referrer-Policy', 'same-origin')
             ->assertSee('Coba simpan lagi')->assertSee('remainingAtLoad', false)
             ->assertSee('data-theme="light"', false)->assertSee('Mengikuti sistem')
             ->assertSee('Waktu sedang berjalan, termasuk saat peringatan muncul atau ujian terkunci.')

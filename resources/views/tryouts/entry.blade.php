@@ -8,6 +8,7 @@
             <p class="text-xs font-semibold uppercase tracking-[0.2em] text-cyan-300">Akses peserta</p>
             <h1 class="mt-3 text-3xl font-semibold">{{ $trialExam->title }}</h1>
             <p class="mt-3 text-slate-400">{{ $trialExam->questionBank->subject->name }} · Kelas {{ $trialExam->questionBank->grade_level }} · {{ $trialExam->duration_minutes }} menit · {{ $questionCount }} soal</p>
+            <p class="mt-2 text-sm text-slate-300">Jadwal akses: {{ $trialExam->formattedWindow() }}</p>
         </section>
 
         @php($locationError = $available && $trialExam->location ? $errors->first('location') : '')
