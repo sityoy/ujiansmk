@@ -1,7 +1,8 @@
 @php
     $pageName = $paginator->getPageName();
     $sizeName = \App\Support\TablePagination::sizeName($pageName);
-    $selectedSize = \App\Support\TablePagination::selected($pageName);
+    $sizeOptions ??= \App\Support\TablePagination::OPTIONS;
+    $selectedSize = \App\Support\TablePagination::selected($pageName, $sizeOptions);
     $fragment = $paginator->fragment();
 @endphp
 <div class="space-y-3" data-table-pagination="{{ $pageName }}">
@@ -9,12 +10,12 @@
         <p class="text-xs leading-6 text-slate-400" aria-live="polite">
             Menampilkan {{ $paginator->firstItem() ?? 0 }}–{{ $paginator->lastItem() ?? 0 }} dari {{ $paginator->total() }} data
         </p>
-        <form method="GET" action="{{ request()->url() }}{{ $fragment ? '#'.$fragment : '' }}" class="flex flex-wrap items-center gap-2">
+        <form method="GET" action="{{ $paginator->path() }}{{ $fragment ? '#'.$fragment : '' }}" class="flex flex-wrap items-center gap-2">
             @include('pagination.query-inputs', ['values' => request()->except([$pageName, $sizeName]), 'prefix' => null])
             <label for="{{ $sizeName }}" class="text-xs text-slate-400">Data per halaman</label>
             <select id="{{ $sizeName }}" name="{{ $sizeName }}" onchange="this.form.submit()"
                 class="rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-sm text-slate-200">
-                @foreach (\App\Support\TablePagination::OPTIONS as $value => $label)
+                @foreach ($sizeOptions as $value => $label)
                     <option value="{{ $value }}" @selected($selectedSize === (string) $value)>{{ $label }}</option>
                 @endforeach
             </select>

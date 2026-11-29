@@ -15,16 +15,16 @@ class TablePagination
         return $pageName === 'page' ? 'per_page' : preg_replace('/_page$/', '', $pageName).'_per_page';
     }
 
-    public static function selected(string $pageName = 'page'): string
+    public static function selected(string $pageName = 'page', array $options = self::OPTIONS): string
     {
         $value = request()->query(self::sizeName($pageName), '10');
 
-        return is_string($value) && array_key_exists($value, self::OPTIONS) ? $value : '10';
+        return is_string($value) && array_key_exists($value, $options) ? $value : '10';
     }
 
-    public static function query(Builder $query, string $pageName = 'page'): LengthAwarePaginator
+    public static function query(Builder $query, string $pageName = 'page', array $options = self::OPTIONS): LengthAwarePaginator
     {
-        $selected = self::selected($pageName);
+        $selected = self::selected($pageName, $options);
         if ($selected === 'all') {
             // Count the already scoped query. Never use an arbitrary high limit
             // or remove authorization/search scopes for the All option.

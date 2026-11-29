@@ -1213,16 +1213,21 @@ class StudentExamFlowTest extends TestCase
     public function test_operations_date_and_year_filters_scope_both_statistics_and_attempts(): void
     {
         [, $assignment] = $this->makeExam();
-        $this->startAttempt($assignment);
         $proctor = User::factory()->create(['role' => UserRole::Proctor]);
+        $activityUrl = route('operations.activity', ['date' => now()->toDateString()]);
+        $before = $this->actingAs($proctor)->getJson($activityUrl)->assertOk()->json('html');
+        $this->assertStringContainsString('Belum mulai', $before);
+        $this->startAttempt($assignment);
+        $after = $this->getJson($activityUrl)->assertOk()->json('html');
+        $this->assertStringContainsString('Mengerjakan', $after);
         $year = $assignment->assessmentSubject->assessmentPeriod->academic_year_id;
 
         $this->actingAs($proctor)->get(route('operations.index', ['academic_year_id' => $year, 'date' => now()->toDateString()]))
             ->assertOk()->assertViewHas('statistics', fn ($stats) => $stats['startedAttempts'] === 1)
-            ->assertViewHas('attempts', fn ($attempts) => $attempts->total() === 1);
+            ->assertViewHas('activity', fn ($activity) => $activity->total() === 1);
         $this->get(route('operations.index', ['date' => now()->addDay()->toDateString()]))
             ->assertOk()->assertViewHas('statistics', fn ($stats) => $stats['startedAttempts'] === 0)
-            ->assertViewHas('attempts', fn ($attempts) => $attempts->total() === 0);
+            ->assertViewHas('activity', fn ($activity) => $activity->total() === 0);
         $this->getJson(route('operations.index', ['date' => 'invalid']))->assertUnprocessable();
     }
 

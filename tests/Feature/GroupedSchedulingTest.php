@@ -35,6 +35,44 @@ class GroupedSchedulingTest extends TestCase
         $this->travelTo(now()->setDate(2026, 11, 11)->setTime(7, 0));
     }
 
+    public function test_operations_weekday_and_activity_class_filters_apply_to_pages_and_refresh(): void
+    {
+        [$components, $campus] = $this->makeComponents();
+        $this->post(route('scheduling.sessions.store'), [
+            ...$this->scheduleData($components[0], $campus),
+            'starts_at' => '2026-11-16T08:00', 'ends_at' => '2026-11-16T09:15',
+        ])->assertSessionHasNoErrors();
+        $this->post(route('scheduling.sessions.store'), [
+            ...$this->scheduleData($components[3], $campus), 'scope' => 'class',
+            'starts_at' => '2026-11-17T08:00', 'ends_at' => '2026-11-17T09:15',
+        ])->assertSessionHasNoErrors();
+
+        $this->get(route('operations.index', ['weekday' => 1, 'activity_refresh' => 60]))
+            ->assertOk()->assertSee('Aktivitas pengerjaan terbaru')->assertSee('Semua Kelas')
+            ->assertSee('Peserta X-1')->assertSee('Peserta X-3')->assertSee('Belum mulai')
+            ->assertDontSee('Peserta XI-1')
+            ->assertViewHas('sessions', fn ($sessions) => $sessions->total() === 1)
+            ->assertViewHas('activity', fn ($activity) => $activity->total() === 3);
+
+        $args = ['weekday' => 1, 'activity_class_id' => $components[1]->school_class_id, 'activity_refresh' => 60];
+        $result = $this->getJson(route('operations.activity', $args))->assertOk()
+            ->assertHeader('Cache-Control', 'no-store, private')->json('html');
+        $this->assertStringContainsString('Peserta X-2', $result);
+        $this->assertStringNotContainsString('Peserta X-1', $result);
+        $this->assertStringNotContainsString('Peserta XI-1', $result);
+        $this->assertStringContainsString('action="'.route('operations.index').'#aktivitas-pengerjaan"', $result);
+        $this->assertStringContainsString('name="activity_refresh" value="60"', $result);
+        $this->assertStringNotContainsString('<option value="all"', $result);
+
+        $this->actingAs($components[2]->teacher);
+        $restricted = $this->getJson(route('operations.activity', $args))->assertOk()->json('html');
+        $this->assertStringNotContainsString('Peserta X-2', $restricted);
+        $this->assertStringContainsString('Tidak ada peserta', $restricted);
+        $this->getJson(route('operations.activity', ['weekday' => 8]))->assertUnprocessable();
+        $this->actingAs(User::factory()->create(['role' => UserRole::Student]))
+            ->getJson(route('operations.activity'))->assertForbidden();
+    }
+
     public function test_schedule_covers_one_grade_across_teachers_and_keeps_class_rosters(): void
     {
         [$components, $campus] = $this->makeComponents();
