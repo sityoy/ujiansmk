@@ -92,9 +92,9 @@ php artisan config:cache
 php artisan route:cache
 php artisan view:cache
 php artisan exams:finalize-expired
+php artisan exams:readiness --deployment
 
 php artisan up
 trap - EXIT
 
-php artisan exams:readiness --deployment
 echo "Deployment selesai tanpa npm ci/npm run build di VPS."
