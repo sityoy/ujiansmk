@@ -766,7 +766,9 @@ class StudentExamFlowTest extends TestCase
         $this->post($url, ['reason' => $reason])->assertForbidden();
 
         $committee = User::factory()->create(['role' => UserRole::Committee]);
-        $this->actingAs($committee)->get($index)->assertOk()->assertSee('Reset Semua yang Terkunci');
+        $this->actingAs($committee)->get($index)->assertOk()->assertSee('Reset Semua yang Terkunci')
+            ->assertViewHas('classTotals', fn ($totals) => $totals['total'] === 4
+                && $totals['in_progress'] === 4 && $totals['locked'] === 3);
         $this->from($index)->post($url, ['reason' => ''])->assertSessionHasErrors('reason', null, 'activityReset');
         $this->post($url, ['reason' => $reason])
             ->assertRedirect($index.'#aktivitas-pengerjaan')->assertSessionHasNoErrors()
@@ -1250,7 +1252,9 @@ class StudentExamFlowTest extends TestCase
         $this->actingAs($proctor)->get(route('operations.sessions.show', $assignment->examSession))
             ->assertOk()->assertSee('>Terverifikasi</td>', false)->assertDontSee('>Belum tercatat</td>', false);
         $this->getJson(route('operations.sessions.progress', [$assignment->examSession, 'assignment_ids' => [$assignment->id]]))
-            ->assertOk()->assertJsonPath('participants.'.$assignment->id.'.attendance', 'verified');
+            ->assertOk()->assertJsonPath('participants.'.$assignment->id.'.attendance', 'verified')
+            ->assertJsonPath('class_recap.'.$assignment->assessmentSubject->school_class_id.'.in_progress', 1)
+            ->assertJsonPath('class_recap.'.$assignment->assessmentSubject->school_class_id.'.locked', 0);
     }
 
     public function test_student_and_teacher_cannot_view_session_roster(): void

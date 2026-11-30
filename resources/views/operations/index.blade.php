@@ -107,7 +107,7 @@
                     </div>
                     <div class="mt-4 flex flex-wrap gap-2">
                         @if ($session->scheduleMembers->count() > 1)
-                            <a href="{{ route('operations.sessions.show', [$session, 'class' => 'all']) }}" class="inline-flex rounded-lg bg-cyan-400 px-3 py-2 text-xs font-semibold text-slate-950">Semua Kelas</a>
+                            <a href="{{ route('operations.sessions.show', [$session, 'class' => 'all']) }}" class="inline-flex rounded-lg bg-cyan-400 px-3 py-2 text-xs font-semibold text-slate-950">Rekap Semua Kelas</a>
                         @endif
                         @foreach ($session->scheduleMembers as $member)
                             <a href="{{ route('operations.sessions.show', $member) }}" class="inline-flex rounded-lg border border-cyan-400/30 px-3 py-2 text-xs font-semibold text-cyan-300">Peserta {{ $member->assessmentSubject->schoolClass->name }} · {{ $member->assignments_count }}</a>
@@ -226,9 +226,12 @@
                     updated.textContent = data.updated_at;
                     const nextTable = data.html.trim();
                     if (nextTable === lastTable || activity.contains(document.activeElement)) return;
-                    const scrollLeft = activity.querySelector('[data-activity-scroll]').scrollLeft;
+                    const scrollAreas = '[data-activity-scroll], [data-class-recap-scroll]';
+                    const positions = Array.from(activity.querySelectorAll(scrollAreas), (area) => area.scrollLeft);
                     activity.innerHTML = data.html;
-                    activity.querySelector('[data-activity-scroll]').scrollLeft = scrollLeft;
+                    activity.querySelectorAll(scrollAreas).forEach((area, index) => {
+                        area.scrollLeft = positions[index] ?? 0;
+                    });
                     lastTable = nextTable;
                 },
             });

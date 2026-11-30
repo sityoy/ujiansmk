@@ -5,6 +5,9 @@
         'locked' => 'Terkunci', 'absent' => 'Tidak hadir', 'cancelled' => 'Dibatalkan',
     ];
 @endphp
+<div class="p-5">
+    @include('operations.class-recap', ['recapDescription' => 'Menghitung peserta per sesi sesuai filter. Siswa yang mengikuti beberapa sesi dihitung pada tiap sesi.'])
+</div>
 <div class="overflow-x-auto" data-activity-scroll>
     <table class="data-grid min-w-full text-left text-sm">
         <thead class="bg-slate-950/60 text-xs uppercase tracking-wider text-slate-500">

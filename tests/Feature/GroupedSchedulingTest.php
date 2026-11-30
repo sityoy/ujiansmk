@@ -48,16 +48,27 @@ class GroupedSchedulingTest extends TestCase
         ])->assertSessionHasNoErrors();
 
         $this->get(route('operations.index', ['weekday' => 1, 'activity_refresh' => 60]))
-            ->assertOk()->assertSee('Aktivitas pengerjaan terbaru')->assertSee('Semua Kelas')
+            ->assertOk()->assertSee('Aktivitas pengerjaan terbaru')->assertSee('Rekap Semua Kelas')
+            ->assertSee('Rekap peserta per kelas')->assertSee('Total semua kelas')
             ->assertSee('Peserta X-1')->assertSee('Peserta X-3')->assertSee('Belum mulai')
             ->assertDontSee('Peserta XI-1')
             ->assertViewHas('sessions', fn ($sessions) => $sessions->total() === 1)
-            ->assertViewHas('activity', fn ($activity) => $activity->total() === 3);
+            ->assertViewHas('activity', fn ($activity) => $activity->total() === 3)
+            ->assertViewHas('classTotals', fn ($totals) => $totals['total'] === 3 && $totals['scheduled'] === 3);
+
+        $emptyClassId = $components[2]->school_class_id;
+        Student::query()->where('school_class_id', $emptyClassId)->update(['is_active' => false]);
+        $this->get(route('operations.index', ['weekday' => 1, 'status' => 'published']))
+            ->assertOk()->assertViewHas('classRecap', fn ($recap) => $recap->count() === 3
+                && $recap->firstWhere('id', $emptyClassId)['statistics']['total'] === 0)
+            ->assertViewHas('classTotals', fn ($totals) => $totals['total'] === 2);
 
         $args = ['weekday' => 1, 'activity_class_id' => $components[1]->school_class_id, 'activity_refresh' => 60];
         $result = $this->getJson(route('operations.activity', $args))->assertOk()
             ->assertHeader('Cache-Control', 'no-store, private')->json('html');
         $this->assertStringContainsString('Peserta X-2', $result);
+        $this->assertStringContainsString('data-class-recap-row="'.$components[1]->school_class_id.'"', $result);
+        $this->assertStringNotContainsString('data-class-recap-row="'.$components[0]->school_class_id.'"', $result);
         $this->assertStringNotContainsString('Peserta X-1', $result);
         $this->assertStringNotContainsString('Peserta XI-1', $result);
         $this->assertStringContainsString('action="'.route('operations.index').'#aktivitas-pengerjaan"', $result);
@@ -103,10 +114,13 @@ class GroupedSchedulingTest extends TestCase
         $this->get(route('operations.sessions.show', [$sessions[1], 'class' => 'all']))
             ->assertOk()->assertSee('Semua Kelas')->assertSee('Peserta X-1')
             ->assertSee('Peserta X-2')->assertSee('Peserta X-3')->assertDontSee('Peserta XI-1')
+            ->assertSee('Total semua kelas')
+            ->assertViewHas('classRecap', fn ($classes) => $classes->pluck('name')->all() === ['X-1', 'X-2', 'X-3'])
             ->assertViewHas('statistics', fn ($stats) => $stats['total'] === 3);
         $visible = $sessions[1]->assignments()->sole();
         $this->getJson(route('operations.sessions.progress', [$sessions[0], 'class' => 'all', 'assignment_ids' => [$visible->id]]))
             ->assertOk()->assertJsonPath('statistics.total', 3)
+            ->assertJsonPath('class_recap.'.$components[1]->school_class_id.'.scheduled', 1)
             ->assertJsonPath('participants.'.$visible->id.'.status', 'scheduled');
 
         $this->post(route('scheduling.assign-class', [$components[0], $sessions[0]]))->assertSessionHasNoErrors();
