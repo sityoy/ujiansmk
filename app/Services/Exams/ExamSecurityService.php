@@ -11,7 +11,15 @@ use Illuminate\Validation\ValidationException;
 
 class ExamSecurityService
 {
-    public const LIMIT = 2;
+    public const LIMIT = 3;
+
+    // Previously locked attempts still need a supervisor to release the lock.
+    public const PREVIOUS_LOCK_LIMIT = 2;
+
+    public static function canResetCount(int $count, bool $locked): bool
+    {
+        return $count >= self::LIMIT || ($locked && $count >= self::PREVIOUS_LOCK_LIMIT);
+    }
 
     public const CLIENT_CATEGORIES = [
         'tab_hidden',
@@ -134,7 +142,7 @@ class ExamSecurityService
                     'security' => 'Waktu ujian sudah habis. Pelanggaran tidak dapat direset.',
                 ]);
             }
-            if ($attempt->violation_count < self::LIMIT) {
+            if (! self::canResetCount($attempt->violation_count, $attempt->security_locked_at !== null)) {
                 throw ValidationException::withMessages([
                     'security' => 'Reset pelanggaran tersedia setelah peserta mencapai '.self::LIMIT.' pelanggaran.',
                 ]);

@@ -31,4 +31,4 @@
 @if (isset($details['reason']))<br>{{ $details['reviewer_name'] ?? 'Pengawas' }}: {{ $details['reason'] }}
 @elseif ($category === 'supervisor_restart' && isset($details['reviewer_name'])) · {{ $details['reviewer_name'] }}
 @endif
-@if (isset($details['reset_number'])) · Pemulihan {{ $details['reset_number'] }}/2 @endif
+@if (isset($details['reset_number'])) · Pemulihan {{ $details['reset_number'] }} @endif

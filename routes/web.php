@@ -46,7 +46,7 @@ Route::get('/school/logo', [SchoolProfileController::class, 'logo'])->name('scho
 
 Route::get('/pemantauan-peserta/{academicYear}', [ParticipantMonitorLinkController::class, 'show'])
     ->withoutMiddleware([StartSession::class, ShareErrorsFromSession::class, PreventRequestForgery::class])
-    ->middleware([ValidateSignature::absolute(['subject_id', 'class_id', 'q', 'date', 'page']), 'throttle:240,1,shared-participants'])
+    ->middleware([ValidateSignature::absolute(['subject_id', 'class_id', 'class_scope', 'q', 'date', 'page']), 'throttle:240,1,shared-participants'])
     ->name('participant-monitor.show');
 
 Route::prefix('tryout')->name('tryout.')->group(function (): void {

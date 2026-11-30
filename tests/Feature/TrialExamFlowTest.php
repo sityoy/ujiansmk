@@ -88,7 +88,7 @@ class TrialExamFlowTest extends TestCase
         $this->get(route('tryout.entry', $trial))
             ->assertOk()
             ->assertSee('data-theme="light"', false)
-            ->assertSeeInOrder(['Peringatan sebelum memulai ujian', 'Siapkan NIS atau NISN milik sendiri', 'Jangan tarik bilah notifikasi', 'Pelanggaran kedua', 'Saya sudah membaca dan memahami aturan'])
+            ->assertSeeInOrder(['Peringatan sebelum memulai ujian', 'Siapkan NIS atau NISN milik sendiri', 'Jangan tarik bilah notifikasi', 'Pelanggaran ke-3', 'Saya sudah membaca dan memahami aturan'])
             ->assertSee('required aria-describedby="trial-exam-rules-title"', false)
             ->assertSee('Absensi lokasi sebelum ujian')
             ->assertSee('Setiap soal PG bernilai maksimal 2 poin.')
@@ -109,7 +109,7 @@ class TrialExamFlowTest extends TestCase
             ->assertOk()
             ->assertHeader('Cache-Control', 'no-store, private')
             ->assertSee('Pengamanan sama dengan Ujian Inti')
-            ->assertSee('Pelanggaran 0/2')
+            ->assertSee('Pelanggaran 0/3')
             ->assertSee('Peserta Uji Coba')
             ->assertSee('1234567890')
             ->assertSee('Sejarah')
@@ -127,7 +127,11 @@ class TrialExamFlowTest extends TestCase
         $this->postJson(route('tryout.incident', [$trial, $attempt]), [
             'event_id' => (string) Str::uuid(),
             'category' => 'window_blur',
-        ])->assertOk()->assertJson(['violations' => 2, 'locked' => true]);
+        ])->assertOk()->assertJson(['violations' => 2, 'locked' => false]);
+        $this->travel(4)->seconds();
+        $this->postJson(route('tryout.incident', [$trial, $attempt]), [
+            'event_id' => (string) Str::uuid(), 'category' => 'fullscreen_exit',
+        ])->assertOk()->assertJson(['violations' => 3, 'locked' => true, 'limit' => 3]);
 
         $admin = User::factory()->create([
             'role' => UserRole::SuperAdmin,
@@ -146,7 +150,7 @@ class TrialExamFlowTest extends TestCase
         ]))->assertOk()
             ->assertJsonPath('statistics.locked', 1)
             ->assertJsonPath('participants.'.$student->id.'.status', 'locked')
-            ->assertJsonPath('participants.'.$student->id.'.violations', 2);
+            ->assertJsonPath('participants.'.$student->id.'.violations', 3);
         $this->get(route('trial-question-banks.index'))
             ->assertOk()
             ->assertSee('Latihan Sejarah Kelas 10');
@@ -852,12 +856,12 @@ class TrialExamFlowTest extends TestCase
 
     public function test_trial_and_core_exam_keep_the_same_strict_security_policy(): void
     {
-        $this->assertSame(2, ExamSecurityService::LIMIT);
+        $this->assertSame(3, ExamSecurityService::LIMIT);
         $this->assertSame(ExamSecurityService::LIMIT, TrialExamSecurityService::LIMIT);
         $this->assertSame(ExamSecurityService::CLIENT_CATEGORIES, TrialExamSecurityService::CLIENT_CATEGORIES);
     }
 
-    public function test_trial_resets_share_a_two_action_limit_across_roles_without_losing_answers_or_audit(): void
+    public function test_trial_resets_share_a_three_action_limit_across_roles_without_losing_answers_or_audit(): void
     {
         [$trial, $question] = $this->makeTrial();
         $this->startTrial($trial, ['participant_identifier' => '1234567890', 'access_code' => 'SJR-SMKBHG'])->assertRedirect();
@@ -865,7 +869,7 @@ class TrialExamFlowTest extends TestCase
         $this->putJson(route('tryout.answer', [$trial, $attempt, $question]), ['answer' => 'A'])->assertOk();
         $this->assertSame(1, $attempt->answers()->count());
         $deadline = app(TrialExamAttemptService::class)->deadline($attempt)->toIso8601String();
-        foreach ([UserRole::Principal, UserRole::SuperAdmin] as $index => $role) {
+        foreach ([UserRole::Principal, UserRole::SuperAdmin, UserRole::Committee] as $index => $role) {
             $this->postJson(route('tryout.incident', [$trial, $attempt]), ['category' => 'tab_hidden', 'event_id' => (string) Str::uuid()])->assertJson(['violations' => 1]);
             $actor = User::factory()->create(['role' => $role]);
             $this->actingAs($actor)->post(route('tryouts.attempts.reset-violations', [$trial, $attempt]), ['reason' => 'Gangguan perangkat peserta telah diperiksa.'])->assertSessionHasNoErrors();
@@ -874,10 +878,10 @@ class TrialExamFlowTest extends TestCase
         $this->travel(4)->seconds();
         $this->postJson(route('tryout.incident', [$trial, $attempt]), ['category' => 'tab_hidden', 'event_id' => (string) Str::uuid()])->assertOk();
         $committee = User::factory()->create(['role' => UserRole::Committee]);
-        $this->actingAs($committee)->post(route('tryouts.attempts.reset-violations', [$trial, $attempt]), ['reason' => 'Mencoba reset ketiga oleh petugas lain.'])->assertSessionHasErrors('security');
-        $this->assertSame(2, $attempt->fresh()->security_reset_count);
+        $this->actingAs($committee)->post(route('tryouts.attempts.reset-violations', [$trial, $attempt]), ['reason' => 'Mencoba reset keempat oleh petugas lain.'])->assertSessionHasErrors('security');
+        $this->assertSame(3, $attempt->fresh()->security_reset_count);
         $this->assertSame(1, $attempt->fresh()->violation_count);
-        $this->assertSame(2, $attempt->securityIncidents()->where('category', 'supervisor_reset')->count());
+        $this->assertSame(3, $attempt->securityIncidents()->where('category', 'supervisor_reset')->count());
         $this->assertSame($deadline, app(TrialExamAttemptService::class)->deadline($attempt->fresh())->toIso8601String());
         $this->assertSame(1, $attempt->answers()->count());
     }
@@ -903,7 +907,7 @@ class TrialExamFlowTest extends TestCase
             ->assertOk()->assertJsonPath('statistics.total', 1)
             ->assertJsonPath('participants.'.$other->id.'.status', 'not_started')
             ->assertJsonMissingPath('participants.'.$attempt->student_id);
-        $this->actingAs($teacher)->get(route('tryouts.participants', $trial))->assertOk()->assertSee('Berpindah tab/aplikasi')->assertDontSee('Siswa Di Luar Kelas Guru')->assertDontSee('Reset ke 0/2');
+        $this->actingAs($teacher)->get(route('tryouts.participants', $trial))->assertOk()->assertSee('Berpindah tab/aplikasi')->assertDontSee('Siswa Di Luar Kelas Guru')->assertDontSee('Reset ke 0/3');
         $this->get(route('tryouts.progress', [$trial, 'student_ids' => [$attempt->student_id, $other->id]]))->assertOk()->assertJsonMissingPath('participants.'.$other->id);
         $this->post(route('tryouts.attempts.reset-violations', [$trial, $attempt]), ['reason' => 'Guru mencoba mengubah pelanggaran.'])->assertForbidden();
         $otherTeacher = User::factory()->create(['role' => UserRole::Teacher]);
@@ -1507,7 +1511,7 @@ class TrialExamFlowTest extends TestCase
                     '05/11/2026 10:00:00 · Berpindah tab/aplikasi',
                     'Sinyal bersamaan, tidak dihitung ulang',
                     'Ujian diulang oleh pengawas',
-                    'Hitungan pelanggaran 0/2',
+                    'Hitungan pelanggaran 0/3',
                     'Keluar layar penuh',
                     'Hitungan pelanggaran direset',
                     'Perangkat sudah diperiksa',

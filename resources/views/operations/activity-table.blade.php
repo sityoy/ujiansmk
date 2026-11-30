@@ -3,7 +3,6 @@
         'activity_date', 'activity_grade_level', 'activity_class_id', 'activity_subject_id', 'activity_refresh', 'attempts_page', 'attempts_per_page');
     $canResetParticipant = in_array(auth()->user()->role->value, ['super_admin', 'committee', 'principal'], true);
     $resetLimit = \App\Services\Exams\ExamResetAllowance::LIMIT;
-    $violationLimit = \App\Services\Exams\ExamSecurityService::LIMIT;
     $hasHistory = \Illuminate\Support\Facades\Route::has('operations.activity.history');
 @endphp
 <div class="p-5">
@@ -44,7 +43,7 @@
                             <div class="flex flex-wrap gap-2">
                                 <a href="{{ $historyUrl }}" class="whitespace-nowrap font-semibold text-cyan-300">Lihat Riwayat</a>
                                 @if ($canRestart && $participant->attempt_status === \App\Enums\AttemptStatus::InProgress
-                                    && $participant->security_enabled && $participant->violation_count >= $violationLimit)
+                                    && $participant->security_enabled && \App\Services\Exams\ExamSecurityService::canResetCount($participant->violation_count, (bool) $participant->security_locked_at))
                                     <a href="{{ $historyUrl }}#reset-pelanggaran" class="whitespace-nowrap font-semibold text-amber-300">Reset Pelanggaran &amp; Lanjut</a>
                                 @endif
                                 @if ($canRestart)
