@@ -62,7 +62,7 @@ while IFS= read -r file; do
         resources/views/operations/activity-history.blade.php|resources/views/operations/activity-table.blade.php|\
         resources/views/operations/class-recap.blade.php|resources/views/operations/index.blade.php|\
         resources/views/operations/recap-report.blade.php|resources/views/operations/reset-violations-form.blade.php|\
-        resources/views/operations/shared-monitor.blade.php|resources/views/operations/show.blade.php|\
+        resources/views/operations/shared-monitor.blade.php|resources/views/operations/show.blade.php|resources/views/operations/session-navigator.blade.php|\
         resources/views/components/exam-incident-entry.blade.php|resources/views/pagination/data.blade.php|\
         resources/views/questions/index.blade.php|resources/views/questions/print.blade.php|\
         resources/views/trial-question-banks/questions.blade.php|scripts/deploy-live-reset.sh|\

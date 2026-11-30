@@ -2,7 +2,7 @@
 
 @section('title', 'Peserta Sesi Ujian')
 @section('eyebrow', 'Pemantauan Sesi')
-@section('heading', $session->assessmentSubject->subject->name.' · '.($allClasses ? 'Semua Kelas' : $session->assessmentSubject->schoolClass->name))
+@section('heading', $session->assessmentSubject->subject->name.' · '.$classScopeLabel)
 
 @section('content')
     @if ($errors->any())
@@ -10,8 +10,9 @@
     @endif
     @php
         $questionCount = $session->assessmentSubject->questions_count;
-        $classLinkFilters = request()->only('q', 'status', 'per_page');
-        $progressUrl = route('operations.sessions.progress', $allClasses ? [$session, 'class' => 'all'] : $session);
+        $participantFilters = Illuminate\Support\Arr::only($filters, ['q', 'status']) + request()->only('per_page');
+        $sessionContext = $scheduleNavigator['query'] + Illuminate\Support\Arr::only($filters, ['class']);
+        $progressUrl = route('operations.sessions.progress', [$session, ...Illuminate\Support\Arr::only($filters, ['class'])]);
     @endphp
     <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
         <a href="{{ route('operations.index') }}" class="text-sm text-cyan-300">← Pelaksanaan ujian</a>
@@ -20,24 +21,18 @@
         @endif
         <a href="{{ request()->fullUrl() }}" class="rounded-xl border border-white/10 px-4 py-2 text-sm text-slate-300">Muat ulang data</a>
     </div>
-    @if ($relatedSessions->count() > 1)
-        <nav aria-label="Peserta per rombel pada jadwal bersama" class="mb-5 flex flex-wrap gap-2">
-            <a href="{{ route('operations.sessions.show', [$session, 'class' => 'all', ...$classLinkFilters]) }}" @if ($allClasses) aria-current="page" @endif
-                class="rounded-xl border px-4 py-2 text-sm {{ $allClasses ? 'border-cyan-400/40 bg-cyan-400/10 text-cyan-300' : 'border-white/10 text-slate-400' }}">Semua Kelas</a>
-            @foreach ($relatedSessions->sortBy('assessmentSubject.schoolClass.name', SORT_NATURAL) as $related)
-                <a href="{{ route('operations.sessions.show', [$related, ...$classLinkFilters]) }}" @if (!$allClasses && $related->id === $session->id) aria-current="page" @endif
-                    class="rounded-xl border px-4 py-2 text-sm {{ !$allClasses && $related->id === $session->id ? 'border-cyan-400/40 bg-cyan-400/10 text-cyan-300' : 'border-white/10 text-slate-400' }}">{{ $related->assessmentSubject->schoolClass->name }}</a>
-            @endforeach
-        </nav>
-    @endif
-    <section class="rounded-3xl border border-cyan-400/20 bg-cyan-400/[0.045] p-6">
+    @include('operations.session-navigator')
+    <section id="sesi-terpilih" class="scroll-mt-24 rounded-3xl border border-cyan-400/20 bg-cyan-400/[0.045] p-6">
         <p class="text-xs uppercase tracking-wider text-cyan-300">{{ $session->assessmentSubject->assessmentPeriod->name }} · {{ $session->assessmentSubject->assessmentPeriod->academicYear->name }}</p>
-        <h2 class="mt-3 text-xl font-semibold">{{ $session->assessmentSubject->subject->name }} · {{ $allClasses ? 'Semua Kelas' : $session->assessmentSubject->schoolClass->name }}</h2>
-        <p class="mt-2 text-sm text-slate-300">{{ $session->formattedWindow() }} · {{ $session->duration_minutes }} menit · {{ $sessionLabels[$session->status->value] }}</p>
+        <div class="mt-3 flex flex-wrap items-center justify-between gap-2">
+            <h2 class="text-xl font-semibold">{{ $session->assessmentSubject->subject->name }} · {{ $classScopeLabel }}</h2>
+            <a href="#pilih-sesi" class="text-sm font-semibold text-cyan-300">↑ Pindah mapel atau kelas</a>
+        </div>
+        <p class="mt-2 text-sm text-slate-300">{{ $session->formattedWindow() }} · {{ $session->duration_minutes }} menit · {{ $sessionStatusLabel }}</p>
         <p class="mt-2 text-sm text-slate-400">
             {{ $session->kind->value === 'makeup' ? 'Susulan' : 'Reguler' }} ·
             @if ($allClasses)
-                {{ $relatedSessions->count() }} rombel
+                {{ $classRecap->count() }} rombel
             @else
                 {{ $session->campus->name }}{{ $session->room_name ? ' · '.$session->room_name : '' }} · {{ $questionCount }} soal
             @endif
@@ -46,7 +41,7 @@
             <p class="mt-4 text-sm text-amber-300">Perlu dilengkapi: {{ collect([!$questionCount ? 'bank soal masih kosong' : null, !$statistics['total'] ? 'belum ada peserta ditempatkan' : null, !$session->campus->is_active ? 'lokasi tidak aktif' : null])->filter()->implode('; ') }}.</p>
         @endif
         <p class="mt-4 text-xs text-slate-500">Pembaruan terakhir {{ now()->format('d/m/Y') }} pukul <span data-progress-updated>{{ now()->format('H:i:s') }}</span>.
-            @if ($session->status->value !== 'closed') Data diperbarui setiap 30 detik saat tab aktif. @endif
+            @if ($sessionLive) Data diperbarui setiap 30 detik saat tab aktif. @endif
             Absensi sesuai tanggal dan lokasi sesi.</p>
     </section>
 
@@ -68,15 +63,15 @@
                     class="rounded-xl border border-cyan-400/30 px-3 py-2 text-sm font-semibold text-cyan-200">Unduh Rekap PDF / Gambar</a>
             </div>
             <p class="mt-2 text-xs leading-5 text-slate-400">Ringkasan mengikuti kelas yang dipilih. Progres menunjukkan jawaban yang sudah tersimpan. Pilih Muat ulang data untuk melihat riwayat insiden terbaru dan tindakan pengawas.</p>
-            <form method="GET" class="mt-4 flex flex-wrap gap-3">
-                @if ($allClasses)<input type="hidden" name="class" value="all">@endif
+            <form method="GET" action="{{ route('operations.sessions.show', $session) }}#peserta-sesi" class="mt-4 flex flex-wrap gap-3">
+                @include('pagination.query-inputs', ['values' => $sessionContext + request()->only('per_page'), 'prefix' => null])
                 <input name="q" value="{{ $filters['q'] ?? '' }}" maxlength="100" placeholder="Cari nama, NIS, atau NISN" aria-label="Cari peserta" class="min-w-0 flex-1 rounded-xl border border-white/10 bg-slate-950 px-4 py-2.5 text-sm">
                 <select name="status" aria-label="Status peserta" class="rounded-xl border border-white/10 bg-slate-950 px-3 py-2.5 text-sm">
                     <option value="">Semua status</option>
                     @foreach ($statusLabels as $value => $label)<option value="{{ $value }}" @selected(($filters['status'] ?? '') === $value)>{{ $label }}</option>@endforeach
                 </select>
                 <button class="rounded-xl bg-cyan-400 px-4 py-2.5 text-sm font-semibold text-slate-950">Cari</button>
-                <a href="{{ route('operations.sessions.show', $allClasses ? [$session, 'class' => 'all'] : $session) }}" class="px-2 py-2.5 text-sm text-slate-400">Reset</a>
+                <a href="{{ route('operations.sessions.show', [$session, ...$sessionContext, ...request()->only('per_page')]) }}#peserta-sesi" class="px-2 py-2.5 text-sm text-slate-400">Reset</a>
             </form>
         </div>
         <div class="overflow-x-auto">
@@ -174,7 +169,7 @@
         <p class="mt-5 text-sm text-slate-400">Peserta tidak hadir dapat dipindahkan melalui <a href="{{ route('scheduling.index') }}#peserta-susulan" class="text-cyan-300">Penjadwalan → Peserta Susulan</a>. Penugasan lama dipindahkan, bukan dibuat ganda; siswa yang sudah mulai tidak dapat dipindahkan.</p>
     @endif
 
-    @if ($session->status->value !== 'closed')
+    @if ($sessionLive)
         <script src="{{ asset('js/participant-polling.js') }}"></script>
         <script>
             (() => {
