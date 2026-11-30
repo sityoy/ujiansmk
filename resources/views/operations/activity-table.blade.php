@@ -4,7 +4,14 @@
         'completed' => 'Dikumpulkan', 'submitted' => 'Dikumpulkan', 'terminated' => 'Dihentikan',
         'locked' => 'Terkunci', 'absent' => 'Tidak hadir', 'cancelled' => 'Dibatalkan',
     ];
+    $historyFilters = request()->only('academic_year_id', 'date', 'weekday', 'status',
+        'activity_class_id', 'activity_subject_id', 'activity_refresh', 'attempts_page', 'attempts_per_page');
+    $canResetParticipant = in_array(auth()->user()->role->value, ['super_admin', 'committee', 'principal'], true);
+    $hasHistory = \Illuminate\Support\Facades\Route::has('operations.activity.history');
 @endphp
+<div class="p-5">
+    @include('operations.class-recap', ['recapDescription' => 'Menghitung peserta per sesi sesuai filter. Siswa yang mengikuti beberapa sesi dihitung pada tiap sesi.'])
+</div>
 <div class="overflow-x-auto" data-activity-scroll>
     <table class="data-grid min-w-full text-left text-sm">
         <thead class="bg-slate-950/60 text-xs uppercase tracking-wider text-slate-500">
@@ -12,6 +19,7 @@
                 <th class="px-5 py-4">Siswa</th><th class="px-5 py-4">Kelas</th><th class="px-5 py-4">Mapel</th>
                 <th class="px-5 py-4">Status</th><th class="px-5 py-4">Simpan terakhir</th>
                 <th class="px-5 py-4">Nilai</th><th class="px-5 py-4">Insiden</th>
+                @if ($hasHistory)<th class="px-5 py-4">Tindakan</th>@endif
             </tr>
         </thead>
         <tbody class="divide-y divide-white/5">
@@ -28,9 +36,21 @@
                     <td class="px-5 py-4 text-slate-400">{{ $participant->last_seen_at?->format('d/m/Y H:i:s') ?? '—' }}</td>
                     <td class="px-5 py-4 text-slate-300">{{ $participant->score ?? '—' }}@if ($participant->grading_status === 'pending')<br><span class="text-xs text-amber-300">Menunggu koreksi</span>@endif</td>
                     <td class="px-5 py-4 {{ $participant->violation_count ? 'text-rose-300' : 'text-slate-500' }}">{{ $participant->violation_count ?? 0 }}</td>
+                    @if ($hasHistory)
+                        @php($historyUrl = route('operations.activity.history', ['assignment' => $participant->id, ...$historyFilters]))
+                        <td class="whitespace-nowrap px-5 py-4 text-xs">
+                            <a href="{{ $historyUrl }}" class="font-semibold text-cyan-300">Lihat Riwayat</a>
+                            @if ($canResetParticipant && $participant->attempt_status
+                                && $participant->security_reset_count < \App\Services\Exams\ExamResetAllowance::LIMIT
+                                && $participant->session_status !== \App\Enums\SessionStatus::Closed
+                                && now()->lt($participant->session_ends_at))
+                                <a href="{{ $historyUrl }}#reset-ulang" class="ml-3 font-semibold text-rose-300">Reset &amp; Ulang</a>
+                            @endif
+                        </td>
+                    @endif
                 </tr>
             @empty
-                <tr><td colspan="7" class="px-6 py-12 text-center text-slate-500">Tidak ada peserta pada jadwal dan kelas yang dipilih.</td></tr>
+                <tr><td colspan="{{ $hasHistory ? 8 : 7 }}" class="px-6 py-12 text-center text-slate-500">Tidak ada peserta sesuai filter aktivitas.</td></tr>
             @endforelse
         </tbody>
     </table>

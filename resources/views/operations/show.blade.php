@@ -58,6 +58,10 @@
         @endforeach
     </div>
 
+    <div class="mt-5">
+        @include('operations.class-recap', ['classTotals' => $statistics, 'recapDescription' => 'Ringkasan seluruh peserta dalam pilihan kelas dan sesi.'])
+    </div>
+
     <section class="mt-6 overflow-hidden rounded-3xl border border-white/10 bg-white/[0.035]">
         <div class="border-b border-white/10 p-5">
             <h2 class="text-lg font-semibold">Peserta yang ditempatkan di sesi ini</h2>
@@ -185,6 +189,15 @@
                         Object.entries(data.statistics ?? {}).forEach(([key, value]) => {
                             const element = document.querySelector('[data-progress-stat="' + key + '"]');
                             if (element) element.textContent = value;
+                        });
+                        document.querySelectorAll('[data-class-recap-row]').forEach((row) => {
+                            const key = row.dataset.classRecapRow;
+                            const counts = key === 'total' ? data.statistics : data.class_recap?.[key];
+                            if (!counts) return;
+                            row.querySelectorAll('[data-recap-stat]').forEach((cell) => {
+                                const status = cell.dataset.recapStat;
+                                cell.textContent = status === 'working' ? counts.in_progress - counts.locked : counts[status];
+                            });
                         });
                         rows.forEach((row) => {
                             const participant = data.participants?.[row.dataset.progressAssignment];

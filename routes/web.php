@@ -341,6 +341,8 @@ Route::middleware(['auth', 'active'])->group(function (): void {
             Route::get('/', [ExamOperationsController::class, 'index'])->name('index');
             Route::get('/activity', [ExamOperationsController::class, 'activity'])
                 ->middleware('throttle:6,1,monitor-activity')->name('activity');
+            Route::get('/activity/{assignment}/history', [ExamOperationsController::class, 'activityHistory'])
+                ->name('activity.history');
             Route::post('/activity/reset-locked', [ExamOperationsController::class, 'resetLockedViolations'])
                 ->middleware('role:super_admin,committee,principal')->name('activity.reset-locked');
             Route::get('/sessions/{examSession}', [ExamOperationsController::class, 'show'])->name('sessions.show');
