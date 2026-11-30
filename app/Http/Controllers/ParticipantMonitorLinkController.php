@@ -43,6 +43,7 @@ class ParticipantMonitorLinkController extends Controller
         return redirect()->to(route('operations.index', Arr::only($filters, ['academic_year_id'])).'#tautan-pemantauan')->with('participantMonitorLink', [
             'url' => URL::temporarySignedRoute('participant-monitor.show', $expiresAt, ['academicYear' => $year, ...Arr::only($filters, ['history'])]),
             'year' => $year->name,
+            'includes_history' => isset($filters['history']),
             'expires' => $expiresAt->format('d/m/Y H:i').' WIB',
         ]);
     }
@@ -98,6 +99,7 @@ class ParticipantMonitorLinkController extends Controller
         ];
         if ($includeHistory) {
             array_push($columns, 'exam_assignments.id as assignment_id', 'monitor_attempt.id as attempt_id',
+                'exam_assignments.assigned_at', 'monitor_attempt.started_at', 'monitor_attempt.submitted_at',
                 'monitor_attempt.violation_count', 'monitor_attempt.security_locked_at', 'monitor_attempt.security_enabled');
         }
 

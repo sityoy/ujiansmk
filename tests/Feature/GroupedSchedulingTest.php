@@ -242,7 +242,7 @@ class GroupedSchedulingTest extends TestCase
             'exam_assignment_id' => $assignment->id,
             'status' => AttemptStatus::Submitted,
             'score' => 98.73,
-            'started_at' => now(),
+            'started_at' => now(), 'submitted_at' => now()->addMinutes(20),
             'device_session_hash' => str_repeat('a', 64),
             'violation_count' => 3, 'security_enabled' => true,
         ]);
@@ -273,11 +273,12 @@ class GroupedSchedulingTest extends TestCase
             'scope' => 'class', 'status' => 'draft',
         ])->assertSessionHasNoErrors();
 
+        $this->get(route('operations.index'))->assertOk()->assertSee('Buat Tautan + Riwayat')->assertSee('Buat Tautan Status');
         $this->post(route('operations.participant-monitor-links.store'))
             ->assertRedirect(route('operations.index').'#tautan-pemantauan')
             ->assertSessionHas('participantMonitorLink.year', $year->name);
         $link = session('participantMonitorLink.url');
-        $this->post(route('operations.participant-monitor-links.store'), ['history' => '1'])->assertRedirect();
+        $this->post(route('operations.participant-monitor-links.store'), ['history' => '1'])->assertRedirect()->assertSessionHas('participantMonitorLink.includes_history', true);
         $historyLink = session('participantMonitorLink.url');
 
         $this->actingAs($components[0]->teacher)
@@ -290,7 +291,7 @@ class GroupedSchedulingTest extends TestCase
             ->assertOk()->assertHeader('Cache-Control', 'no-store, private')
             ->assertHeader('Referrer-Policy', 'no-referrer')
             ->assertHeader('X-Robots-Tag', 'noindex, nofollow')
-            ->assertSee('Informatika Bersama')->assertSee('Berikutnya')->assertDontSee('Mapel Draf Rahasia')
+            ->assertSee('Informatika Bersama')->assertSee('Berikutnya')->assertSee('Buat Tautan + Riwayat')->assertDontSee('Mapel Draf Rahasia')
             ->assertViewHas('participants', fn ($rows) => $rows->total() === 37 && $rows->count() === 30);
 
         $next = $this->get($link.'&page=2')->assertOk()->assertSee('Peserta Bersama 33');
@@ -309,10 +310,14 @@ class GroupedSchedulingTest extends TestCase
             ->assertDontSee('Peserta XI-1')->assertDontSee('Berpindah tab/aplikasi')
             ->assertViewHas('participants', fn ($rows) => $rows->total() === 36);
         $withHistory = $this->get($historyLink.'&class_scope=grade%3A10&q=Peserta%20Bersama%2033');
-        $withHistory->assertOk()->assertSee('3/3 pelanggaran aktif')
+        $withHistory->assertOk()->assertSee('Insiden & riwayat')->assertSee('3/3 pelanggaran aktif')
+            ->assertSee('Riwayat penugasan (WIB)')->assertSee('Ditugaskan · 11/11/2026 07:00:00')
+            ->assertSee('Mulai mengerjakan · 11/11/2026 07:00:00')->assertSee('Jawaban dikumpulkan · 11/11/2026 07:20:00')
             ->assertSeeInOrder(['Keluar layar penuh', 'Ujian diulang oleh pengawas', 'Berpindah tab/aplikasi'])
             ->assertDontSee('Catatan rahasia')->assertDontSee('Akses internal operator')
             ->assertDontSee('viewport_width')->assertDontSee('PRIVATE-NIS-33')->assertDontSee('98.73');
+        $this->get($historyLink.'&q=Peserta%20X-2')->assertOk()->assertSee('Ditugaskan')
+            ->assertSee('Belum ada catatan insiden.')->assertDontSee('Mulai mengerjakan');
         $this->get($withHistory->viewData('participants')->url(1))->assertOk()->assertSee('Berpindah tab/aplikasi');
         $this->get($link.'&class_scope=grade%3A99')->assertStatus(422);
 

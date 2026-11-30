@@ -37,11 +37,13 @@
         tbody tr:nth-child(even) { background: #f8fafc; }
         .name { font-weight: 650; }
         .date { min-width: 128px; font-variant-numeric: tabular-nums; }
-        .status { display: inline-block; padding: 4px 8px; border-radius: 7px; font-size: .8rem; font-weight: 650; background: #edf2f7; color: #344a60; }
+        .status { display: inline-block; white-space: nowrap; padding: 4px 8px; border-radius: 7px; font-size: .8rem; font-weight: 650; background: #edf2f7; color: #344a60; }
         .status.working { background: #fff0c2; color: #784700; }
         .status.submitted { background: #ddf4e9; color: #14603f; }
         .history { min-width: 150px; max-width: 290px; font-size: .85rem; }
         .history summary { color: #075985; cursor: pointer; font-weight: 650; }
+        .history-caption { margin: 8px 0 4px; font-weight: 650; }
+        .history-notice { margin: 0; padding: 10px 22px; border-top: 1px solid #e2eaf1; background: #f8fafc; color: #48627a; font-size: .88rem; }
         .history ul { padding-inline-start: 18px; margin-block: 6px 0; }
         .history li + li { margin-top: 4px; }
         .empty { text-align: center; padding: 24px; }
@@ -138,10 +140,13 @@
                 </div>
                 <a class="button" href="{{ $participants->url($participants->currentPage()) }}">Muat ulang</a>
             </div>
+            @unless ($includeHistory)
+                <p class="history-notice">Tautan ini memuat status pengerjaan. Untuk melihat insiden dan riwayat penugasan, buka tautan yang dibuat panitia melalui <strong>Buat Tautan + Riwayat</strong>.</p>
+            @endunless
             <div class="table-scroll" role="region" aria-label="Tabel status pengerjaan" tabindex="0">
                 <table>
                     <thead>
-                        <tr><th scope="col">Peserta</th><th scope="col">Kelas</th><th scope="col">Mata pelajaran</th><th scope="col">Jadwal (WIB)</th><th scope="col">Status</th>@if ($includeHistory)<th scope="col">Insiden</th>@endif</tr>
+                        <tr><th scope="col">Peserta</th><th scope="col">Kelas</th><th scope="col">Mata pelajaran</th><th scope="col">Jadwal (WIB)</th><th scope="col">Status</th>@if ($includeHistory)<th scope="col">Insiden &amp; riwayat</th>@endif</tr>
                     </thead>
                     <tbody>
                         @forelse ($participants as $participant)
@@ -164,17 +169,38 @@
                                 <td><span class="status {{ $tone }}">{{ $label }}</span></td>
                                 @if ($includeHistory)
                                     <td class="history">
-                                        @if ($history[$participant->assignment_id]->isNotEmpty())
-                                            <details>
-                                                <summary>{{ $history[$participant->assignment_id]->count() }} catatan</summary>
+                                        @php
+                                            $incidents = $history[$participant->assignment_id];
+                                            $milestones = array_filter([
+                                                'Ditugaskan' => $participant->assigned_at,
+                                                'Mulai mengerjakan' => $participant->started_at,
+                                                'Jawaban dikumpulkan' => $participant->submitted_at,
+                                            ]);
+                                        @endphp
+                                        <div>{{ $participant->violation_count ?? 0 }}{{ $participant->security_enabled ? '/'.$violationLimit : '' }} pelanggaran aktif</div>
+                                        <details>
+                                            <summary>Lihat riwayat · {{ $incidents->count() }} catatan insiden</summary>
+                                            <p class="history-caption">Riwayat penugasan (WIB)</p>
+                                            @if ($milestones)
                                                 <ul>
-                                                    @foreach ($history[$participant->assignment_id] as $incident)
+                                                    @foreach ($milestones as $label => $time)
+                                                        <li>{{ $label }} · {{ \Illuminate\Support\Carbon::parse($time)->timezone(\App\Support\ExamSchedule::TIMEZONE)->format('d/m/Y H:i:s') }}</li>
+                                                    @endforeach
+                                                </ul>
+                                            @else
+                                                <p>Belum ada waktu penugasan yang tercatat.</p>
+                                            @endif
+                                            <p class="history-caption">Insiden dan tindakan pengawas (WIB)</p>
+                                            @if ($incidents->isNotEmpty())
+                                                <ul>
+                                                    @foreach ($incidents as $incident)
                                                         <li><x-exam-incident-entry :incident="$incident" for-print /></li>
                                                     @endforeach
                                                 </ul>
-                                            </details>
-                                        @endif
-                                        <div>{{ $participant->violation_count ?? 0 }}{{ $participant->security_enabled ? '/'.$violationLimit : '' }} pelanggaran aktif</div>
+                                            @else
+                                                <p>Belum ada catatan insiden.</p>
+                                            @endif
+                                        </details>
                                     </td>
                                 @endif
                             </tr>
