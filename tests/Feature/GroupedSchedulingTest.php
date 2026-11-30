@@ -176,6 +176,7 @@ class GroupedSchedulingTest extends TestCase
         $search = ['session_search' => 'ADM', 'activity_q' => 'Peserta Rekap', 'attempts_per_page' => 10];
         $this->get(route('operations.index', $search))
             ->assertOk()->assertSee('Cari Mapel')->assertSee('Unduh Rekap PDF / Gambar')
+            ->assertSee('formaction="'.route('operations.activity.recap').'"', false)
             ->assertViewHas('sessions', fn ($sessions) => $sessions->total() === 1)
             ->assertViewHas('activity', fn ($activity) => $activity->total() === 42 && $activity->count() === 10)
             ->assertViewHas('classTotals', fn ($totals) => $totals['total'] === 42);
@@ -185,8 +186,13 @@ class GroupedSchedulingTest extends TestCase
         $poll = $this->getJson(route('operations.activity', ['activity_q' => '1010000042'] + $search))->assertOk()->json('html');
         $this->assertStringContainsString('Peserta Rekap 042', $poll);
         $this->assertStringNotContainsString('Peserta Rekap 041', $poll);
-        $this->get(route('operations.activity.recap', ['activity_q' => 'RKP-42'] + $search))
-            ->assertOk()->assertSee('Peserta Rekap 042')->assertDontSee('Peserta Rekap 041');
+        $this->get(route('operations.activity.recap', [
+            'activity_q' => 'RKP-42', 'activity_date' => '2026-11-11',
+            'activity_class_id' => $components[0]->school_class_id, 'activity_subject_id' => $components[0]->subject_id,
+        ] + $search))
+            ->assertOk()->assertSee('Peserta Rekap 042')->assertDontSee('Peserta Rekap 041')
+            ->assertSee('Rabu, 11 November 2026')->assertSee('X-1 · Administrasi Pajak')
+            ->assertViewHas('classTotals', fn ($totals) => $totals['total'] === 1);
         $this->get(route('operations.activity.recap', $search))
             ->assertOk()->assertHeader('Cache-Control', 'no-store, private')
             ->assertSee('data-print-table-pages', false)->assertSee('Unduh gambar PNG')
@@ -196,15 +202,34 @@ class GroupedSchedulingTest extends TestCase
 
         $reportContext = ['class' => 'all', 'q' => 'Peserta Rekap', 'status' => 'scheduled', 'per_page' => 10];
         $this->get(route('operations.sessions.show', [$session, ...$reportContext]))->assertOk()
-            ->assertSee(route('operations.sessions.recap', [$session, ...$reportContext]));
+            ->assertSee('formaction="'.route('operations.sessions.recap', $session).'"', false)
+            ->assertViewHas('statistics', fn ($totals) => $totals['total'] === 42 && $totals['scheduled'] === 42);
         $this->get(route('operations.sessions.recap', [$session, ...$reportContext]))
-            ->assertOk()->assertSee('Administrasi Pajak · Semua kelas')->assertSee('Rekap peserta per kelas')
+            ->assertOk()->assertSee('Administrasi Pajak · Semua Kelas')->assertSee('Rekap peserta per kelas · sesuai filter')
             ->assertSee('Peserta Rekap 042')->assertSee('Belum tercatat')->assertSee('1010000042')
             ->assertDontSee('Peserta X-3')
-            ->assertViewHas('classTotals', fn ($totals) => $totals['total'] === 45)
+            ->assertViewHas('classTotals', fn ($totals) => $totals['total'] === 42 && $totals['scheduled'] === 42)
             ->assertViewHas('participants', fn ($rows) => $rows->count() === 42);
         $this->get(route('operations.sessions.recap', [$session, 'status' => 'submitted']))
-            ->assertOk()->assertSee('Tidak ada peserta sesuai filter.');
+            ->assertOk()->assertSee('Tidak ada peserta sesuai filter.')
+            ->assertViewHas('classTotals', fn ($totals) => $totals['total'] === 0);
+
+        foreach (['RKP-41', 'RKP-42'] as $number) {
+            $session->assignments()->whereHas('student', fn ($query) => $query->where('student_number', $number))->sole()
+                ->attempt()->create([
+                    'status' => AttemptStatus::InProgress, 'started_at' => '2026-11-11 08:10:00',
+                    'device_session_hash' => hash('sha256', $number),
+                    'security_locked_at' => $number === 'RKP-42' ? '2026-11-11 08:13:00' : null,
+                ]);
+        }
+        $this->get(route('operations.sessions.recap', [$session, 'status' => 'in_progress']))
+            ->assertOk()->assertSee('Peserta Rekap 041')->assertDontSee('Peserta Rekap 042')
+            ->assertViewHas('classTotals', fn ($totals) => $totals['total'] === 1 && $totals['locked'] === 0);
+        $this->get(route('operations.sessions.recap', [$session, 'status' => 'locked']))
+            ->assertOk()->assertSee('Peserta Rekap 042')->assertDontSee('Peserta Rekap 041')
+            ->assertViewHas('classTotals', fn ($totals) => $totals['total'] === 1 && $totals['locked'] === 1);
+        $this->getJson(route('operations.sessions.progress', [$session, ...$reportContext]))
+            ->assertOk()->assertJsonPath('statistics.total', 40)->assertJsonPath('statistics.scheduled', 40);
 
         $this->actingAs($components[0]->teacher);
         $this->get(route('operations.sessions.recap', [$session, 'class' => 'all']))

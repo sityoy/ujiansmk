@@ -10,9 +10,10 @@
     @endif
     @php
         $questionCount = $session->assessmentSubject->questions_count;
-        $participantFilters = Illuminate\Support\Arr::only($filters, ['q', 'status']) + request()->only('per_page');
+        $emptySession = !$statistics['total'] && !isset($filters['q']) && !isset($filters['status']);
+        $participantFilters = Illuminate\Support\Arr::only($filters, ['q', 'status']);
         $sessionContext = $scheduleNavigator['query'] + Illuminate\Support\Arr::only($filters, ['class']);
-        $progressUrl = route('operations.sessions.progress', [$session, ...Illuminate\Support\Arr::only($filters, ['class'])]);
+        $progressUrl = route('operations.sessions.progress', [$session, ...$participantFilters, ...Illuminate\Support\Arr::only($filters, ['class'])]);
     @endphp
     <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
         <a href="{{ route('operations.index') }}" class="text-sm text-cyan-300">← Pelaksanaan ujian</a>
@@ -34,8 +35,8 @@
                 {{ $session->campus->name }}{{ $session->room_name ? ' · '.$session->room_name : '' }} · {{ $questionCount }} soal
             @endif
         </p>
-        @if (!$questionCount || !$statistics['total'] || !$session->campus->is_active)
-            <p class="mt-4 text-sm text-amber-300">Perlu dilengkapi: {{ collect([!$questionCount ? 'bank soal masih kosong' : null, !$statistics['total'] ? 'belum ada peserta ditempatkan' : null, !$session->campus->is_active ? 'lokasi tidak aktif' : null])->filter()->implode('; ') }}.</p>
+        @if (!$questionCount || $emptySession || !$session->campus->is_active)
+            <p class="mt-4 text-sm text-amber-300">Perlu dilengkapi: {{ collect([!$questionCount ? 'bank soal masih kosong' : null, $emptySession ? 'belum ada peserta ditempatkan' : null, !$session->campus->is_active ? 'lokasi tidak aktif' : null])->filter()->implode('; ') }}.</p>
         @endif
         <p class="mt-4 text-xs text-slate-500">Pembaruan terakhir {{ now()->format('d/m/Y') }} pukul <span data-progress-updated>{{ now()->format('H:i:s') }}</span>.
             @if ($sessionLive) Data diperbarui setiap 30 detik saat tab aktif. @endif
@@ -49,17 +50,15 @@
     </div>
 
     <div class="mt-5">
-        @include('operations.class-recap', ['classTotals' => $statistics, 'recapDescription' => 'Ringkasan seluruh peserta dalam pilihan kelas dan sesi.'])
+        @include('operations.class-recap', ['classTotals' => $statistics, 'recapDescription' => 'Ringkasan mengikuti kelas, pencarian, dan status peserta.'])
     </div>
 
     <section id="peserta-sesi" class="mt-6 scroll-mt-24 overflow-hidden rounded-3xl border border-white/10 bg-white/[0.035]">
         <div class="border-b border-white/10 p-5">
             <div class="flex flex-wrap items-center justify-between gap-3">
                 <h2 class="text-lg font-semibold">Peserta yang ditempatkan di sesi ini</h2>
-                <a href="{{ route('operations.sessions.recap', [$session, ...$filters, ...request()->only('page', 'per_page')]) }}"
-                    class="rounded-xl border border-cyan-400/30 px-3 py-2 text-sm font-semibold text-cyan-200">Unduh Rekap PDF / Gambar</a>
             </div>
-            <p class="mt-2 text-xs leading-5 text-slate-400">Ringkasan mengikuti kelas yang dipilih. Progres menunjukkan jawaban yang sudah tersimpan. Pilih Muat ulang data untuk melihat riwayat insiden terbaru dan tindakan pengawas.</p>
+            <p class="mt-2 text-xs leading-5 text-slate-400">Unduhan mencakup semua peserta sesuai filter di bawah. Progres menunjukkan jawaban yang sudah tersimpan. Pilih Muat ulang data untuk melihat riwayat insiden terbaru dan tindakan pengawas.</p>
             <form method="GET" action="{{ route('operations.sessions.show', $session) }}#peserta-sesi" class="mt-4 flex flex-wrap gap-3">
                 @include('pagination.query-inputs', ['values' => $sessionContext + request()->only('per_page'), 'prefix' => null])
                 <input name="q" value="{{ $filters['q'] ?? '' }}" maxlength="100" placeholder="Cari nama, NIS, atau NISN" aria-label="Cari peserta" class="min-w-0 flex-1 rounded-xl border border-white/10 bg-slate-950 px-4 py-2.5 text-sm">
@@ -68,6 +67,8 @@
                     @foreach ($statusLabels as $value => $label)<option value="{{ $value }}" @selected(($filters['status'] ?? '') === $value)>{{ $label }}</option>@endforeach
                 </select>
                 <button class="rounded-xl bg-cyan-400 px-4 py-2.5 text-sm font-semibold text-slate-950">Cari</button>
+                <button type="submit" formaction="{{ route('operations.sessions.recap', $session) }}"
+                    class="rounded-xl border border-cyan-400/30 px-3 py-2 text-sm font-semibold text-cyan-200">Unduh Rekap PDF / Gambar</button>
                 <a href="{{ route('operations.sessions.show', [$session, ...$sessionContext, ...request()->only('per_page')]) }}#peserta-sesi" class="px-2 py-2.5 text-sm text-slate-400">Reset</a>
             </form>
         </div>

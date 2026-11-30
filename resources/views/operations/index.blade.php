@@ -296,9 +296,10 @@
                 @if (isset($filters['activity_q']))
                     <a href="{{ route('operations.index', Illuminate\Support\Arr::except($filters, ['activity_q']) + $activityContext) }}#aktivitas-pengerjaan" class="px-3 py-2 text-sm text-slate-400">Hapus pencarian peserta</a>
                 @endif
-                <a href="{{ route('operations.activity.recap', $filters + request()->only('attempts_page', 'attempts_per_page')) }}"
-                    class="rounded-xl border border-cyan-400/30 px-3 py-2 text-sm font-semibold text-cyan-200">Unduh Rekap PDF / Gambar</a>
+                <button type="submit" formaction="{{ route('operations.activity.recap') }}"
+                    class="rounded-xl border border-cyan-400/30 px-3 py-2 text-sm font-semibold text-cyan-200">Unduh Rekap PDF / Gambar</button>
             </form>
+            <p class="mt-2 text-xs text-slate-500">Unduhan mencakup semua peserta sesuai filter, termasuk yang ada di halaman tabel berikutnya.</p>
             @if (\Illuminate\Support\Facades\Route::has('operations.activity.reset-locked')
                 && in_array(auth()->user()->role->value, ['super_admin', 'committee', 'principal'], true))
                 @if (session('activity_reset_status'))

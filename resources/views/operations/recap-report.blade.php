@@ -85,7 +85,7 @@
             <table cellpadding="8">
                 <colgroup><col style="width:20%"><col span="8" style="width:10%"></colgroup>
                 <thead>
-                    <tr><th colspan="9" class="section-title">Rekap peserta per kelas{{ $isSessionReport ? ' · seluruh peserta dalam sesi dan kelas yang dipilih' : '' }}</th></tr>
+                    <tr><th colspan="9" class="section-title">Rekap peserta per kelas · sesuai filter</th></tr>
                     <tr>
                         <th scope="col">Kelas</th>
                         @foreach ($statuses as $label)<th scope="col" class="number">{{ $label }}</th>@endforeach
