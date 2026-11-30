@@ -12,11 +12,13 @@ use App\Models\DailyCheckin;
 use App\Models\ExamAssignment;
 use App\Models\ExamAttempt;
 use App\Models\ExamSession;
+use App\Models\SchoolProfile;
 use App\Models\TrialExam;
 use App\Services\Exams\ExamAttemptResetService;
 use App\Services\Exams\ExamResetAllowance;
 use App\Services\Exams\ExamSecurityService;
 use App\Services\Exams\ExamSessionService;
+use App\Support\ExamSchedule;
 use App\Support\TablePagination;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -24,8 +26,8 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
-use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
@@ -37,6 +39,16 @@ class ExamOperationsController extends Controller
     private const ACTIVITY_PAGE_SIZES = ['10' => '10', '15' => '15', '20' => '20', '50' => '50'];
 
     private const RECAP_STATUSES = ['total', 'scheduled', 'in_progress', 'locked', 'submitted', 'absent', 'terminated', 'cancelled'];
+
+    private const SESSION_LABELS = ['draft' => 'Draf', 'published' => 'Terbit', 'active' => 'Aktif', 'closed' => 'Ditutup'];
+
+    private const PARTICIPANT_LABELS = [
+        'scheduled' => 'Belum mulai', 'in_progress' => 'Mengerjakan', 'started' => 'Mengerjakan',
+        'submitted' => 'Dikumpulkan', 'completed' => 'Dikumpulkan', 'terminated' => 'Dihentikan',
+        'absent' => 'Tidak hadir ujian', 'cancelled' => 'Dibatalkan', 'locked' => 'Terkunci (perlu pengawas)',
+    ];
+
+    private const CHECKIN_LABELS = ['verified' => 'Terverifikasi', 'review' => 'Perlu diperiksa', 'rejected' => 'Ditolak'];
 
     public function index(Request $request): View
     {
@@ -67,7 +79,7 @@ class ExamOperationsController extends Controller
                 ->when($filters['academic_year_id'] ?? null, fn ($query, $year) => $query->where('academic_year_id', $year))
                 ->orderByDesc('starts_on')->get(),
             'sessions' => $groupedSessions,
-            ...$this->activityData($activitySessions),
+            ...$this->activityData($activitySessions, $filters['activity_q'] ?? null),
             'activityClasses' => $sessionRows->pluck('assessmentSubject.schoolClass')->unique('id')->sortBy('name', SORT_NATURAL),
             'activitySubjects' => $sessionRows->pluck('assessmentSubject.subject')->unique('id')->sortBy('name', SORT_NATURAL),
             'trialExams' => TrialExam::query()
@@ -78,7 +90,7 @@ class ExamOperationsController extends Controller
                 ->paginateForDisplay('trials_page')
                 ->withQueryString(),
             'canPrintTrialScores' => in_array($request->user()->role, [UserRole::SuperAdmin, UserRole::Committee, UserRole::Principal, UserRole::Proctor], true),
-            'sessionStatuses' => SessionStatus::cases(),
+            'sessionStatuses' => self::SESSION_LABELS,
             'statistics' => [
                 'activeSessions' => $groups->where('status', SessionStatus::Active)->count(),
                 'startedAttempts' => (clone $attempts)->where('status', AttemptStatus::InProgress)->count(),
@@ -94,9 +106,38 @@ class ExamOperationsController extends Controller
         $sessions = $this->activitySessions($this->indexSessions($request, $filters), $filters);
 
         return response()->json([
-            'html' => view('operations.activity-table', $this->activityData($sessions))->render(),
+            'html' => view('operations.activity-table', $this->activityData($sessions, $filters['activity_q'] ?? null))->render(),
             'updated_at' => now()->format('H:i:s'),
         ])->header('Cache-Control', 'private, no-store');
+    }
+
+    public function activityReport(Request $request): Response
+    {
+        $filters = $this->indexFilters($request);
+        $sessions = $this->activitySessions($this->indexSessions($request, $filters), $filters);
+        $scope = [
+            isset($filters['academic_year_id']) ? AcademicYear::find($filters['academic_year_id'])?->name : 'Semua tahun ajaran',
+            $filters['date'] ?? (self::WEEKDAYS[$filters['weekday'] ?? 0] ?? 'Semua hari'),
+            self::SESSION_LABELS[$filters['status'] ?? ''] ?? 'Semua status sesi',
+            isset($filters['session_search']) ? 'Pencarian mapel “'.$filters['session_search'].'”' : null,
+            isset($filters['activity_q']) ? 'Pencarian peserta “'.$filters['activity_q'].'”' : null,
+        ];
+        $classRecap = $this->classRecap($sessions, $filters['activity_q'] ?? null);
+        $participants = $this->activityRoster($sessions, $filters['activity_q'] ?? null)->get();
+
+        return $this->reportResponse([
+            'isSessionReport' => false,
+            'title' => 'Rekap Aktivitas Pengerjaan',
+            'subtitle' => implode(' · ', [
+                isset($filters['activity_class_id']) ? ($classRecap->first()['name'] ?? 'Kelas yang dipilih') : 'Semua kelas',
+                isset($filters['activity_subject_id']) ? ($sessions->with('assessmentSubject.subject')->first()?->assessmentSubject->subject->name ?? 'Mapel yang dipilih') : 'Semua mapel',
+            ]),
+            'scope' => $scope,
+            'filename' => 'rekap-aktivitas-pengerjaan',
+            'backUrl' => route('operations.index', $filters + $request->only('attempts_page', 'attempts_per_page')).'#aktivitas-pengerjaan',
+            'classRecap' => $classRecap,
+            'participants' => $participants,
+        ]);
     }
 
     public function activityHistory(Request $request, ExamAssignment $assignment): Response
@@ -125,6 +166,8 @@ class ExamOperationsController extends Controller
             'date' => ['nullable', 'date_format:Y-m-d'],
             'weekday' => ['nullable', 'integer', 'between:1,7'],
             'status' => ['nullable', Rule::enum(SessionStatus::class)],
+            'session_search' => ['nullable', 'string', 'max:255'],
+            'activity_q' => ['nullable', 'string', 'max:100'],
             'activity_class_id' => ['nullable', 'integer', 'min:1'],
             'activity_subject_id' => ['nullable', 'integer', 'min:1'],
             'activity_refresh' => ['nullable', Rule::in(['30', '60'])],
@@ -144,6 +187,10 @@ class ExamOperationsController extends Controller
                 ->whereHas('assessmentSubject.assessmentPeriod', fn (Builder $period) => $period->where('academic_year_id', $year)))
             ->when($filters['date'] ?? null, fn (Builder $query, $date) => $query->whereDate('starts_at', $date))
             ->when($filters['status'] ?? null, fn (Builder $query, $status) => $query->where('exam_sessions.status', $status))
+            ->when(isset($filters['session_search']), fn (Builder $query) => $query
+                ->whereHas('assessmentSubject.subject', fn (Builder $subject) => $subject->where(fn (Builder $matches) => $matches
+                    ->where('name', 'like', '%'.$filters['session_search'].'%')
+                    ->orWhere('code', 'like', '%'.$filters['session_search'].'%'))))
             ->when($request->user()->role === UserRole::Teacher, fn (Builder $query) => $query
                 ->whereHas('assessmentSubject', fn (Builder $component) => $component->where('teacher_user_id', $request->user()->id)));
 
@@ -169,21 +216,23 @@ class ExamOperationsController extends Controller
                 ->whereHas('assessmentSubject', fn (Builder $subject) => $subject->where('subject_id', $subjectId)));
     }
 
-    private function activityData(Builder $sessions): array
+    private function activityData(Builder $sessions, ?string $search): array
     {
-        $classRecap = $this->classRecap($sessions);
+        $classRecap = $this->classRecap($sessions, $search);
 
         return [
-            'activity' => $this->activityParticipants($sessions),
+            'activity' => TablePagination::query($this->activityRoster($sessions, $search), 'attempts_page', self::ACTIVITY_PAGE_SIZES)
+                ->withPath(route('operations.index'))->fragment('aktivitas-pengerjaan'),
+            'participantLabels' => self::PARTICIPANT_LABELS,
             'classRecap' => $classRecap,
             'classTotals' => $this->recapTotals($classRecap),
             'activityPageSizes' => self::ACTIVITY_PAGE_SIZES,
         ];
     }
 
-    private function activityParticipants(Builder $sessions): LengthAwarePaginator
+    private function activityRoster(Builder $sessions, ?string $search): Builder
     {
-        $roster = ExamAssignment::query()->visibleInRoster()
+        return $this->filterRosterSearch(ExamAssignment::query()->visibleInRoster(), $search)
             ->whereIn('exam_assignments.exam_session_id', (clone $sessions)->select('id'))
             ->join('students', 'students.id', '=', 'exam_assignments.student_id')
             ->join('assessment_subjects', 'assessment_subjects.id', '=', 'exam_assignments.assessment_subject_id')
@@ -204,49 +253,19 @@ class ExamOperationsController extends Controller
             ->orderByRaw('CASE WHEN activity_attempt.id IS NULL THEN 1 ELSE 0 END')
             ->orderByRaw('COALESCE(activity_attempt.submitted_at, activity_attempt.last_seen_at, activity_attempt.started_at) DESC')
             ->orderBy('exam_assignments.id');
-
-        return TablePagination::query($roster, 'attempts_page', self::ACTIVITY_PAGE_SIZES)
-            ->withPath(route('operations.index'))->fragment('aktivitas-pengerjaan');
     }
 
     public function show(Request $request, ExamSession $examSession): View
     {
         $this->authorizeSessionAccess($request, $examSession);
-        $statusLabels = [
-            'scheduled' => 'Belum mulai', 'in_progress' => 'Mengerjakan',
-            'submitted' => 'Dikumpulkan', 'terminated' => 'Dihentikan',
-            'absent' => 'Tidak hadir ujian', 'cancelled' => 'Dibatalkan',
-            'locked' => 'Terkunci (perlu pengawas)',
-        ];
-        $filters = $request->validate([
-            'class' => ['nullable', Rule::in(['all'])],
-            'q' => ['nullable', 'string', 'max:100'],
-            'status' => ['nullable', Rule::in(array_keys($statusLabels))],
-        ]);
+        $filters = $this->sessionFilters($request);
         $examSession->load(['assessmentSubject.assessmentPeriod.academicYear',
             'assessmentSubject.subject', 'assessmentSubject.schoolClass', 'campus']);
         $examSession->assessmentSubject->loadCount('questions');
         $allClasses = ($filters['class'] ?? null) === 'all';
         $sessions = $allClasses ? $this->monitorSessions($request, $examSession) : ExamSession::query()->whereKey($examSession->id);
         $classRecap = $this->classRecap($sessions);
-        $roster = $this->monitorRoster($sessions);
-        $search = trim($filters['q'] ?? '');
-        if ($search !== '') {
-            $roster->whereHas('student', fn ($query) => $query->where(fn ($student) => $student
-                ->where('full_name', 'like', '%'.$search.'%')
-                ->orWhere('student_number', 'like', '%'.$search.'%')
-                ->orWhere('nisn', 'like', '%'.$search.'%')));
-        }
-        if ($status = $filters['status'] ?? null) {
-            if ($status === 'locked') {
-                $roster->whereHas('attempt', fn ($query) => $query->where('status', AttemptStatus::InProgress)->whereNotNull('security_locked_at'));
-            } elseif (in_array($status, ['in_progress', 'submitted', 'terminated'], true)) {
-                $roster->whereHas('attempt', fn ($query) => $query->where('status', $status));
-            } else {
-                $roster->whereDoesntHave('attempt')->where('status', $status);
-            }
-        }
-        $participants = $this->withMonitorAttendance($roster)->with([
+        $participants = $this->withMonitorAttendance($this->filteredSessionRoster($sessions, $filters))->with([
             'student', 'examSession', 'assessmentSubject.schoolClass',
             'assessmentSubject' => fn ($query) => $query->withCount('questions'),
             'attempt' => fn ($query) => $query->withCount('answers')->with(['securityIncidents' => fn ($events) => $events->orderBy('id')]),
@@ -259,8 +278,94 @@ class ExamOperationsController extends Controller
             'allClasses' => $allClasses,
             'session' => $examSession, 'participants' => $participants,
             'statistics' => $this->recapTotals($classRecap), 'classRecap' => $classRecap,
-            'filters' => $filters, 'statusLabels' => $statusLabels,
+            'filters' => $filters,
+            'statusLabels' => array_diff_key(self::PARTICIPANT_LABELS, ['started' => true, 'completed' => true]),
+            'participantLabels' => self::PARTICIPANT_LABELS,
+            'checkinLabels' => self::CHECKIN_LABELS,
+            'sessionLabels' => self::SESSION_LABELS,
         ]);
+    }
+
+    public function sessionReport(Request $request, ExamSession $examSession): Response
+    {
+        $this->authorizeSessionAccess($request, $examSession);
+        $filters = $this->sessionFilters($request);
+        $examSession->load(['assessmentSubject.assessmentPeriod.academicYear',
+            'assessmentSubject.subject', 'assessmentSubject.schoolClass']);
+        $component = $examSession->assessmentSubject;
+        $subject = $component->subject->name;
+        $allClasses = ($filters['class'] ?? null) === 'all';
+        $sessions = $allClasses ? $this->monitorSessions($request, $examSession) : ExamSession::query()->whereKey($examSession->id);
+        $participants = $this->withMonitorAttendance($this->filteredSessionRoster($sessions, $filters))->with([
+            'student', 'examSession', 'assessmentSubject.schoolClass',
+            'assessmentSubject' => fn ($query) => $query->withCount('questions'),
+            'attempt' => fn ($query) => $query->withCount('answers'),
+        ])->orderBy('exam_session_id')->orderBy('id')->get();
+
+        return $this->reportResponse([
+            'isSessionReport' => true,
+            'title' => 'Rekap Peserta Sesi Ujian',
+            'subtitle' => $subject.' · '.($allClasses ? 'Semua kelas' : $component->schoolClass->name),
+            'scope' => [
+                $component->assessmentPeriod->name.' · '.$component->assessmentPeriod->academicYear->name,
+                $examSession->formattedWindow().' · '.$examSession->duration_minutes.' menit',
+                $examSession->kind->value === 'makeup' ? 'Susulan' : 'Reguler',
+                isset($filters['status']) ? 'Status peserta '.self::PARTICIPANT_LABELS[$filters['status']] : null,
+                isset($filters['q']) ? 'Pencarian peserta “'.$filters['q'].'”' : null,
+            ],
+            'filename' => 'rekap-sesi-'.Str::slug($subject).'-'.$examSession->id.($allClasses ? '-semua-kelas' : ''),
+            'backUrl' => route('operations.sessions.show', [$examSession, ...$filters, ...$request->only('page', 'per_page')]).'#peserta-sesi',
+            'classRecap' => $this->classRecap($sessions),
+            'participants' => $participants,
+        ]);
+    }
+
+    private function reportResponse(array $data): Response
+    {
+        return response()->view('operations.recap-report', [
+            ...$data,
+            'classTotals' => $this->recapTotals($data['classRecap']),
+            'participantLabels' => self::PARTICIPANT_LABELS,
+            'checkinLabels' => self::CHECKIN_LABELS,
+            'school' => SchoolProfile::query()->first(),
+            'generatedAt' => now(ExamSchedule::TIMEZONE)->format('d/m/Y H:i'),
+        ])->header('Cache-Control', 'private, no-store')->header('X-Robots-Tag', 'noindex, nofollow');
+    }
+
+    private function sessionFilters(Request $request): array
+    {
+        return $request->validate([
+            'class' => ['nullable', Rule::in(['all'])],
+            'q' => ['nullable', 'string', 'max:100'],
+            'status' => ['nullable', Rule::in(['scheduled', 'in_progress', 'submitted', 'terminated', 'absent', 'cancelled', 'locked'])],
+        ]);
+    }
+
+    private function filteredSessionRoster(Builder $sessions, array $filters): Builder
+    {
+        $roster = $this->filterRosterSearch($this->monitorRoster($sessions), $filters['q'] ?? null);
+        $status = $filters['status'] ?? null;
+
+        return match ($status) {
+            null => $roster,
+            'locked' => $roster->whereHas('attempt', fn ($query) => $query->where('status', AttemptStatus::InProgress)->whereNotNull('security_locked_at')),
+            'in_progress', 'submitted', 'terminated' => $roster->whereHas('attempt', fn ($query) => $query->where('status', $status)),
+            default => $roster->whereDoesntHave('attempt')->where('status', $status),
+        };
+    }
+
+    private function filterRosterSearch(Builder $roster, ?string $search): Builder
+    {
+        if ($search === null || trim($search) === '') {
+            return $roster;
+        }
+
+        $pattern = '%'.trim($search).'%';
+
+        return $roster->whereHas('student', fn (Builder $student) => $student->where(fn (Builder $matches) => $matches
+            ->where('full_name', 'like', $pattern)
+            ->orWhere('student_number', 'like', $pattern)
+            ->orWhere('nisn', 'like', $pattern)));
     }
 
     public function progress(Request $request, ExamSession $examSession): JsonResponse
@@ -335,9 +440,9 @@ class ExamOperationsController extends Controller
             ->limit(1)]);
     }
 
-    private function classRecap(Builder $sessions): Collection
+    private function classRecap(Builder $sessions, ?string $search = null): Collection
     {
-        $roster = $this->monitorRoster($sessions)->select('id', 'exam_session_id', 'status');
+        $roster = $this->filterRosterSearch($this->monitorRoster($sessions), $search)->select('id', 'exam_session_id', 'status');
         $terminatedAlias = $sessions->getQuery()->getGrammar()->wrap('terminated');
 
         return (clone $sessions)->toBase()
@@ -409,7 +514,7 @@ class ExamOperationsController extends Controller
             ->where('status', AttemptStatus::InProgress)
             ->where('security_enabled', true)
             ->whereNotNull('security_locked_at')
-            ->whereHas('assignment', fn (Builder $query) => $query->visibleInRoster()
+            ->whereHas('assignment', fn (Builder $query) => $this->filterRosterSearch($query->visibleInRoster(), $filters['activity_q'] ?? null)
                 ->whereIn('exam_session_id', $sessions->select('id')))
             ->orderBy('id')
             ->get(['id', 'exam_assignment_id', 'security_lock_version']);

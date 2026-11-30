@@ -1,10 +1,5 @@
 @php
-    $statuses = [
-        'scheduled' => 'Belum mulai', 'started' => 'Mengerjakan', 'in_progress' => 'Mengerjakan',
-        'completed' => 'Dikumpulkan', 'submitted' => 'Dikumpulkan', 'terminated' => 'Dihentikan',
-        'locked' => 'Terkunci', 'absent' => 'Tidak hadir', 'cancelled' => 'Dibatalkan',
-    ];
-    $historyFilters = request()->only('academic_year_id', 'date', 'weekday', 'status',
+    $historyFilters = request()->only('academic_year_id', 'date', 'weekday', 'status', 'session_search', 'activity_q',
         'activity_class_id', 'activity_subject_id', 'activity_refresh', 'attempts_page', 'attempts_per_page');
     $canResetParticipant = in_array(auth()->user()->role->value, ['super_admin', 'committee', 'principal'], true);
     $hasHistory = \Illuminate\Support\Facades\Route::has('operations.activity.history');
@@ -32,7 +27,7 @@
                     <td class="px-5 py-4 font-medium text-white">{{ $participant->participant_name }}</td>
                     <td class="whitespace-nowrap px-5 py-4 text-slate-300">{{ $participant->class_name }}</td>
                     <td class="px-5 py-4 text-slate-400">{{ $participant->subject_name }}</td>
-                    <td class="px-5 py-4 text-slate-300">{{ $statuses[$status] ?? 'Perlu pemeriksaan' }}</td>
+                    <td class="px-5 py-4 text-slate-300">{{ $participantLabels[$status] ?? 'Perlu pemeriksaan' }}</td>
                     <td class="px-5 py-4 text-slate-400">{{ $participant->last_seen_at?->format('d/m/Y H:i:s') ?? '—' }}</td>
                     <td class="px-5 py-4 text-slate-300">{{ $participant->score ?? '—' }}@if ($participant->grading_status === 'pending')<br><span class="text-xs text-amber-300">Menunggu koreksi</span>@endif</td>
                     <td class="px-5 py-4 {{ $participant->violation_count ? 'text-rose-300' : 'text-slate-500' }}">{{ $participant->violation_count ?? 0 }}</td>

@@ -95,6 +95,72 @@ class GroupedSchedulingTest extends TestCase
             ->getJson(route('operations.activity'))->assertForbidden();
     }
 
+    public function test_operations_reports_use_the_full_filtered_roster_and_respect_session_access(): void
+    {
+        [$components, $campus] = $this->makeComponents();
+        foreach (range(1, 42) as $number) {
+            Student::create([
+                'school_class_id' => $components[0]->school_class_id,
+                'student_number' => 'RKP-'.$number,
+                'nisn' => (string) (1010000000 + $number),
+                'full_name' => sprintf('Peserta Rekap %03d Dengan Nama Lengkap Panjang Untuk Pemeriksaan Tata Letak', $number),
+                'is_active' => true,
+            ]);
+        }
+        $this->post(route('scheduling.sessions.store'), $this->scheduleData($components[0], $campus))
+            ->assertSessionHasNoErrors();
+        $session = $components[0]->examSessions()->sole();
+        $restrictedSession = $components[2]->examSessions()->sole();
+        $otherSubject = Subject::create(['code' => 'INF-RKP', 'name' => 'Informatika Rekap', 'is_active' => true]);
+        $otherComponent = $components[3]->replicate()->fill(['subject_id' => $otherSubject->id]);
+        $otherComponent->save();
+        $this->post(route('scheduling.sessions.store'), [
+            ...$this->scheduleData($otherComponent, $campus), 'scope' => 'class',
+        ])->assertSessionHasNoErrors();
+
+        $search = ['session_search' => 'ADM', 'activity_q' => 'Peserta Rekap', 'attempts_per_page' => 10];
+        $this->get(route('operations.index', $search))
+            ->assertOk()->assertSee('Cari Mapel')->assertSee('Unduh Rekap PDF / Gambar')
+            ->assertViewHas('sessions', fn ($sessions) => $sessions->total() === 1)
+            ->assertViewHas('activity', fn ($activity) => $activity->total() === 42 && $activity->count() === 10)
+            ->assertViewHas('classTotals', fn ($totals) => $totals['total'] === 42);
+        $this->get(route('operations.index', ['session_search' => 'Informatika']))
+            ->assertOk()->assertSee('Informatika Rekap')->assertDontSee('Administrasi Pajak')
+            ->assertViewHas('sessions', fn ($sessions) => $sessions->total() === 1);
+        $poll = $this->getJson(route('operations.activity', ['activity_q' => '1010000042'] + $search))->assertOk()->json('html');
+        $this->assertStringContainsString('Peserta Rekap 042', $poll);
+        $this->assertStringNotContainsString('Peserta Rekap 041', $poll);
+        $this->get(route('operations.activity.recap', ['activity_q' => 'RKP-42'] + $search))
+            ->assertOk()->assertSee('Peserta Rekap 042')->assertDontSee('Peserta Rekap 041');
+        $this->get(route('operations.activity.recap', $search))
+            ->assertOk()->assertHeader('Cache-Control', 'no-store, private')
+            ->assertSee('data-print-table-pages', false)->assertSee('Unduh gambar PNG')
+            ->assertSee('Peserta Rekap 001')->assertSee('Peserta Rekap 042')
+            ->assertDontSee('Informatika Rekap')
+            ->assertViewHas('participants', fn ($rows) => $rows->count() === 42);
+
+        $reportContext = ['class' => 'all', 'q' => 'Peserta Rekap', 'status' => 'scheduled', 'per_page' => 10];
+        $this->get(route('operations.sessions.show', [$session, ...$reportContext]))->assertOk()
+            ->assertSee(route('operations.sessions.recap', [$session, ...$reportContext]));
+        $this->get(route('operations.sessions.recap', [$session, ...$reportContext]))
+            ->assertOk()->assertSee('Administrasi Pajak · Semua kelas')->assertSee('Rekap peserta per kelas')
+            ->assertSee('Peserta Rekap 042')->assertSee('Belum tercatat')->assertSee('1010000042')
+            ->assertDontSee('Peserta X-3')
+            ->assertViewHas('classTotals', fn ($totals) => $totals['total'] === 45)
+            ->assertViewHas('participants', fn ($rows) => $rows->count() === 42);
+        $this->get(route('operations.sessions.recap', [$session, 'status' => 'submitted']))
+            ->assertOk()->assertSee('Tidak ada peserta sesuai filter.');
+
+        $this->actingAs($components[0]->teacher);
+        $this->get(route('operations.sessions.recap', [$session, 'class' => 'all']))
+            ->assertOk()->assertSee('Peserta X-2')->assertDontSee('Peserta X-3');
+        $this->get(route('operations.sessions.recap', $restrictedSession))->assertForbidden();
+        $this->get(route('operations.activity.recap', ['activity_class_id' => $components[2]->school_class_id]))
+            ->assertOk()->assertDontSee('Peserta X-3');
+        $this->actingAs(User::factory()->create(['role' => UserRole::Student]))
+            ->get(route('operations.activity.recap'))->assertForbidden();
+    }
+
     public function test_schedule_covers_one_grade_across_teachers_and_keeps_class_rosters(): void
     {
         [$components, $campus] = $this->makeComponents();
