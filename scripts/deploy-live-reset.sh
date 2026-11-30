@@ -2,9 +2,9 @@
 
 set -Eeuo pipefail
 
-app_dir="${UJIANSMK_APP_DIR:-/var/www/ujiansmk}"
+app_dir="$(cd "${UJIANSMK_APP_DIR:-/var/www/ujiansmk}" && pwd -P)"
 reset_release=ae112ca266ed58f9f32f89e38806c68f33c52368
-reset_route=operations.activity.reset-locked
+monitoring_release=4fe3af686c5e488bd1a76ea633bd87ae2086b41c
 
 cd "$app_dir"
 
@@ -53,10 +53,10 @@ trap 'rm -rf -- "$stage"; if [[ -n "$cache_stage" ]]; then rm -rf -- "$cache_sta
 git diff --name-only --no-renames "$current" "$candidate" > "$stage/files"
 while IFS= read -r file; do
     case "$file" in
-        app/Http/Controllers/ExamOperationsController.php|app/Services/Exams/ExamSecurityService.php|app/Support/TablePagination.php|routes/web.php)
+        app/Http/Controllers/ExamOperationsController.php|app/Http/Controllers/ParticipantMonitorLinkController.php|        app/Http/Middleware/SetBrowserSecurityHeaders.php|app/Services/Exams/ExamAttemptResetService.php|        app/Services/Exams/ExamSecurityService.php|app/Support/TablePagination.php|routes/web.php)
             git show "$candidate:$file" | php -l
             ;;
-        public/js/participant-polling.js|resources/views/operations/activity-table.blade.php|resources/views/operations/index.blade.php|resources/views/pagination/data.blade.php|scripts/deploy-live-reset.sh|tests/Browser/participant-polling.test.mjs|tests/Feature/GroupedSchedulingTest.php|tests/Feature/StudentExamFlowTest.php)
+        public/js/participant-polling.js|public/build/manifest.json|public/build/assets/app-*.css|        resources/views/operations/activity-history.blade.php|resources/views/operations/activity-table.blade.php|        resources/views/operations/class-recap.blade.php|resources/views/operations/index.blade.php|        resources/views/operations/recap-report.blade.php|resources/views/operations/reset-violations-form.blade.php|        resources/views/operations/shared-monitor.blade.php|resources/views/operations/show.blade.php|        resources/views/pagination/data.blade.php|scripts/deploy-live-reset.sh|        tests/Browser/participant-polling.test.mjs|tests/Feature/GroupedSchedulingTest.php|tests/Feature/StudentExamFlowTest.php)
             ;;
         *)
             fail "Perubahan di luar paket pemantauan: $file. Checkout belum diubah."
@@ -76,35 +76,95 @@ if [[ -e "$cache_path" ]]; then
     cache_stage="$(mktemp -d "$(dirname "$cache_path")/.live-routes.XXXXXXXX")"
 fi
 
-verify_route() {
-    php artisan route:list --name="$reset_route" --json | php -r '
-        $routes = json_decode(stream_get_contents(STDIN), true, flags: JSON_THROW_ON_ERROR);
-        foreach ($routes as $route) {
-            if ($route["name"] === $argv[1] && $route["method"] === "POST") {
-                exit(0);
+# Build and check the release outside the live checkout using the installed packages.
+staged_app="$stage/release"
+mkdir -p "$staged_app/vendor" "$stage/views"
+git archive "$candidate" | tar -x -C "$staged_app"
+ln -s "$app_dir/.env" "$staged_app/.env"
+for package in "$app_dir"/vendor/*; do
+    case "${package##*/}" in
+        autoload.php|composer) cp -a -- "$package" "$staged_app/vendor/" ;;
+        *) ln -s "$package" "$staged_app/vendor/" ;;
+    esac
+done
+
+candidate_cache="$stage/candidate-routes.php"
+php artisan route:list --json > "$stage/current-routes.json"
+(
+    cd "$staged_app"
+    export APP_ROUTES_CACHE="$candidate_cache" APP_CONFIG_CACHE="$stage/config.php"
+    export APP_PACKAGES_CACHE="$stage/packages.php" APP_SERVICES_CACHE="$stage/services.php"
+    export APP_EVENTS_CACHE="$stage/events.php" VIEW_COMPILED_PATH="$stage/views"
+    php artisan route:cache
+    php artisan view:cache
+    php artisan route:list --json > "$stage/candidate-routes.json"
+)
+
+verify_routes() {
+    php -r '
+        function routes(string $path): array {
+            $routes = json_decode(file_get_contents($path), true, flags: JSON_THROW_ON_ERROR);
+            return array_column($routes, null, "name");
+        }
+        $current = routes($argv[1]);
+        $candidate = routes($argv[2]);
+        $required = [
+            "operations.activity.reset-locked" => "POST",
+            "student.exams.answer" => "PUT",
+            "student.exams.submit" => "POST",
+            "tryout.answer" => "PUT",
+            "tryout.submit" => "POST",
+        ];
+        if ($argv[3] === "latest") {
+            $required += [
+                "operations.activity.history" => "GET|HEAD",
+                "operations.activity.recap" => "GET|HEAD",
+                "operations.sessions.recap" => "GET|HEAD",
+                "operations.attempts.reset-violations" => "POST",
+                "operations.assignments.reset-attempt" => "POST",
+                "participant-monitor.show" => "GET|HEAD",
+            ];
+        }
+        foreach ($required as $name => $method) {
+            if (($candidate[$name]["method"] ?? null) !== $method) {
+                fwrite(STDERR, "Rute pemantauan belum lengkap: $name.\n");
+                exit(1);
             }
         }
-        fwrite(STDERR, "Rute reset massal belum tersedia.\n");
-        exit(1);
-    ' "$reset_route"
+        foreach ($current as $name => $route) {
+            if (is_string($name) && (str_starts_with($name, "student.") || str_starts_with($name, "tryout."))
+                && ($candidate[$name] ?? null) !== $route) {
+                fwrite(STDERR, "Rute peserta berubah: $name.\n");
+                exit(1);
+            }
+        }
+    ' "$stage/current-routes.json" "$1" "$release_kind"
 }
+
+release_kind=original
+if git merge-base --is-ancestor "$monitoring_release" "$target"; then
+    release_kind=latest
+fi
+verify_routes "$stage/candidate-routes.json" || fail 'Pemeriksaan rute gagal. Checkout belum diubah.'
+if [[ -n "$cache_stage" ]]; then
+    cp -- "$candidate_cache" "$cache_stage/routes.php"
+    chmod --reference="$cache_path" "$cache_stage/routes.php"
+    chgrp --reference="$cache_path" "$cache_stage/routes.php"
+fi
 
 [[ "$(git rev-parse HEAD)" = "$current" && -z "$(git status --porcelain --untracked-files=no)" ]] ||
     fail 'Checkout berubah selama persiapan. Jalankan ulang perintah.'
 if $needs_merge; then
-    candidate="$(git commit-tree "$candidate" -p "$current" -p "$target" -m 'Gabungkan rilis reset massal untuk CBT aktif')"
+    candidate="$(git commit-tree "$candidate" -p "$current" -p "$target" -m 'Gabungkan rilis pemantauan untuk CBT aktif')"
 fi
 git merge --ff-only --no-overwrite-ignore "$candidate"
 
 if [[ -n "$cache_stage" ]]; then
-    next_cache="$cache_stage/routes.php"
-    APP_ROUTES_CACHE="$next_cache" php artisan route:cache
-    APP_ROUTES_CACHE="$next_cache" verify_route
-    chmod --reference="$cache_path" "$next_cache"
-    chgrp --reference="$cache_path" "$next_cache"
-    mv -f -- "$next_cache" "$cache_path"
+    mv -f -- "$cache_stage/routes.php" "$cache_path"
 fi
 
-verify_route
+php artisan route:list --json > "$stage/deployed-routes.json"
+verify_routes "$stage/deployed-routes.json"
+git merge-base --is-ancestor "$target" HEAD
 git log -1 --oneline
-printf '%s\n' 'Rute reset massal siap. Laravel tetap online selama pemasangan.'
+printf '%s\n' 'Rilis pemantauan terpasang. Laravel tetap online selama pemasangan.'
