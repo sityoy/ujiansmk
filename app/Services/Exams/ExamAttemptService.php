@@ -150,7 +150,7 @@ class ExamAttemptService
         }
 
         if ($attempt->security_locked_at) {
-            throw ValidationException::withMessages(['security' => 'Ujian terkunci setelah mencapai batas dua pelanggaran. Hubungi pengawas.']);
+            throw ValidationException::withMessages(['security' => 'Ujian terkunci karena batas pelanggaran tercapai. Hubungi pengawas.']);
         }
 
         $attempt->loadMissing('assignment');

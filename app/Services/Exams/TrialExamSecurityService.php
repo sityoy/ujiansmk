@@ -9,7 +9,7 @@ use Illuminate\Validation\ValidationException;
 
 class TrialExamSecurityService
 {
-    public const LIMIT = 2;
+    public const LIMIT = ExamSecurityService::LIMIT;
 
     public const CLIENT_CATEGORIES = [
         'tab_hidden',

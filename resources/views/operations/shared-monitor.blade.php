@@ -16,7 +16,7 @@
         header p { color: #dce9f7; margin: 0; font-size: .9rem; }
         .panel { margin-top: 16px; background: #fff; border: 1px solid #d0dce9; border-radius: 16px; }
         .filters, .summary, .pagination { padding: clamp(14px, 3vw, 22px); }
-        .fields { display: grid; grid-template-columns: 1.4fr 1.2fr 1fr 1fr; gap: 12px; }
+        .fields { display: grid; grid-template-columns: minmax(0, 1.2fr) repeat(3, minmax(0, 1fr)); gap: 12px; }
         label { display: grid; min-width: 0; gap: 5px; font-size: .88rem; font-weight: 650; }
         input, select, .button { min-width: 0; border: 1px solid #aabed1; border-radius: 9px; background: #fff; color: #17283d; font: inherit; padding: 9px 11px; }
         input, select { width: 100%; }
@@ -40,6 +40,10 @@
         .status { display: inline-block; padding: 4px 8px; border-radius: 7px; font-size: .8rem; font-weight: 650; background: #edf2f7; color: #344a60; }
         .status.working { background: #fff0c2; color: #784700; }
         .status.submitted { background: #ddf4e9; color: #14603f; }
+        .history { min-width: 150px; max-width: 290px; font-size: .85rem; }
+        .history summary { color: #075985; cursor: pointer; font-weight: 650; }
+        .history ul { padding-inline-start: 18px; margin-block: 6px 0; }
+        .history li + li { margin-top: 4px; }
         .empty { text-align: center; padding: 24px; }
         .pagination { justify-content: space-between; }
         .pagination > div { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -55,6 +59,7 @@
 <body>
     @php
         $statusLabels = [
+            'locked' => ['Terkunci', 'working'],
             'scheduled' => ['Belum mulai', ''],
             'started' => ['Mengerjakan', 'working'],
             'in_progress' => ['Mengerjakan', 'working'],
@@ -80,31 +85,47 @@
         <form action="{{ $path }}" method="GET" class="panel filters" aria-label="Filter peserta">
             @include('pagination.query-inputs', ['values' => $link, 'prefix' => null])
             <div class="fields">
-                <label>Nama peserta
-                    <input type="search" name="q" value="{{ $filters['q'] ?? '' }}" maxlength="100" placeholder="Cari nama peserta" autocomplete="off">
-                </label>
-                <label>Mata pelajaran
-                    <select name="subject_id">
-                        <option value="">Semua mapel</option>
-                        @foreach ($subjects as $id => $name)
-                            <option value="{{ $id }}" @selected((int) ($filters['subject_id'] ?? 0) === $id)>{{ $name }}</option>
+                <label>Jadwal ujian
+                    <select name="date">
+                        <option value="">Semua jadwal</option>
+                        @foreach ($dates as $day => $label)
+                            <option value="{{ $day }}" @selected(($filters['date'] ?? '') === $day)>{{ $label }}</option>
                         @endforeach
                     </select>
                 </label>
                 <label>Kelas
-                    <select name="class_id">
+                    <select name="class_scope">
                         <option value="">Semua kelas</option>
-                        @foreach ($classes as $id => $name)
-                            <option value="{{ $id }}" @selected((int) ($filters['class_id'] ?? 0) === $id)>{{ $name }}</option>
+                        @foreach ($classes as $grade => $rombel)
+                            @php
+                                $gradeName = [10 => 'X', 11 => 'XI', 12 => 'XII'][$grade] ?? $grade;
+                            @endphp
+                            <optgroup label="Kelas {{ $gradeName }}">
+                                <option value="grade:{{ $grade }}" @selected($classScope === 'grade:'.$grade)>Semua Kelas {{ $gradeName }}</option>
+                                @foreach ($rombel as $class)
+                                    <option value="class:{{ $class->class_id }}" @selected($classScope === 'class:'.$class->class_id)>{{ $class->class_name }}</option>
+                                @endforeach
+                            </optgroup>
                         @endforeach
                     </select>
                 </label>
-                <label>Tanggal ujian
-                    <input type="date" name="date" value="{{ $filters['date'] ?? '' }}">
+                <label>Mata pelajaran
+                    <select name="subject_id">
+                        <option value="">Semua mapel</option>
+                        @if ($selectedSubject && ! $subjects->has($filters['subject_id']))
+                            <option value="{{ $filters['subject_id'] }}" selected>{{ $selectedSubject }} (di luar jadwal atau kelas terpilih)</option>
+                        @endif
+                        @foreach ($subjects as $id => $name)
+                            <option value="{{ $id }}" @selected((int) ($filters['subject_id'] ?? 0) === (int) $id)>{{ $name }}</option>
+                        @endforeach
+                    </select>
+                </label>
+                <label>Nama peserta
+                    <input type="search" name="q" value="{{ $filters['q'] ?? '' }}" maxlength="100" placeholder="Cari nama peserta" autocomplete="off">
                 </label>
             </div>
             <div class="actions">
-                <button type="submit" class="button primary">Cari Peserta</button>
+                <button type="submit" class="button primary">Terapkan filter</button>
                 <a class="button" href="{{ route('participant-monitor.show', ['academicYear' => $year, ...$link]) }}">Reset filter</a>
             </div>
         </form>
@@ -120,15 +141,20 @@
             <div class="table-scroll" role="region" aria-label="Tabel status pengerjaan" tabindex="0">
                 <table>
                     <thead>
-                        <tr><th scope="col">Peserta</th><th scope="col">Kelas</th><th scope="col">Mata pelajaran</th><th scope="col">Jadwal (WIB)</th><th scope="col">Status</th></tr>
+                        <tr><th scope="col">Peserta</th><th scope="col">Kelas</th><th scope="col">Mata pelajaran</th><th scope="col">Jadwal (WIB)</th><th scope="col">Status</th>@if ($includeHistory)<th scope="col">Insiden</th>@endif</tr>
                     </thead>
                     <tbody>
                         @forelse ($participants as $participant)
                             @php
                                 $status = $participant->attempt_status ?? $participant->assignment_status;
+                                if ($includeHistory && $status === 'in_progress' && $participant->security_locked_at) {
+                                    $status = 'locked';
+                                }
                                 [$label, $tone] = $statusLabels[$status] ?? ['Belum tercatat', ''];
-                                $schedule = \Illuminate\Support\Carbon::parse($participant->starts_at)
-                                    ->timezone(\App\Support\ExamSchedule::TIMEZONE)->format('d/m/Y H:i');
+                                $schedule = \App\Support\ExamSchedule::window(
+                                    \Illuminate\Support\Carbon::parse($participant->starts_at),
+                                    \Illuminate\Support\Carbon::parse($participant->ends_at),
+                                );
                             @endphp
                             <tr>
                                 <td class="name">{{ $participant->participant_name }}</td>
@@ -136,9 +162,24 @@
                                 <td>{{ $participant->subject_name }}</td>
                                 <td class="date">{{ $schedule }}</td>
                                 <td><span class="status {{ $tone }}">{{ $label }}</span></td>
+                                @if ($includeHistory)
+                                    <td class="history">
+                                        @if ($history[$participant->assignment_id]->isNotEmpty())
+                                            <details>
+                                                <summary>{{ $history[$participant->assignment_id]->count() }} catatan</summary>
+                                                <ul>
+                                                    @foreach ($history[$participant->assignment_id] as $incident)
+                                                        <li><x-exam-incident-entry :incident="$incident" for-print /></li>
+                                                    @endforeach
+                                                </ul>
+                                            </details>
+                                        @endif
+                                        <div>{{ $participant->violation_count ?? 0 }}{{ $participant->security_enabled ? '/'.$violationLimit : '' }} pelanggaran aktif</div>
+                                    </td>
+                                @endif
                             </tr>
                         @empty
-                            <tr><td colspan="5" class="empty">Tidak ada peserta sesuai filter.</td></tr>
+                            <tr><td colspan="{{ $includeHistory ? 6 : 5 }}" class="empty">Tidak ada peserta sesuai filter.</td></tr>
                         @endforelse
                     </tbody>
                 </table>

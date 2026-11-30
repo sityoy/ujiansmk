@@ -34,6 +34,7 @@
         screen_height: Math.round(window.screen?.availHeight ?? window.screen?.height ?? 0),
         pixel_ratio: Number((window.devicePixelRatio || 1).toFixed(3)),
     });
+    let violationLimit = Number(root.dataset.violationLimit) || 3;
     let locked = root.dataset.locked === '1';
     let accepted = false;
     let armed = false;
@@ -53,7 +54,7 @@
     try {
         const restored = JSON.parse(localStorage.getItem(storageKey) || '[]');
         if (Array.isArray(restored)) queue = restored.filter(item => item && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(item.event_id)
-            && allowedCategories.includes(item.category)).slice(0, 2);
+            && allowedCategories.includes(item.category)).slice(0, violationLimit);
     } catch (_) { /* Browser storage may be disabled. In-memory delivery remains available. */ }
     const persist = () => {
         try { localStorage.setItem(storageKey, JSON.stringify(queue)); } catch (_) {}
@@ -79,18 +80,19 @@
         }
         const remaining = Date.parse(state.deadline) - Date.parse(state.server_time);
         if (Number.isFinite(remaining)) window.examServerClock = { remainingMs: Math.max(0, remaining), at: performance.now() };
+        if (Number.isInteger(state.limit) && state.limit > 0) violationLimit = state.limit;
         const wasLocked = locked;
         locked = !!state.locked;
-        if (counter) counter.textContent = `Pelanggaran ${state.violations}/2`;
+        if (counter) counter.textContent = `Pelanggaran ${state.violations}/${violationLimit}`;
         if (locked) {
-            gate('Ujian terkunci — batas 2 pelanggaran', 'Jawaban yang sudah tersimpan tetap aman. Hubungi pengawas untuk pemeriksaan. Waktu tidak berhenti; saat habis jawaban dikumpulkan otomatis.');
+            gate('Ujian terkunci — hubungi pengawas', 'Jawaban yang sudah tersimpan tetap aman. Hubungi pengawas untuk pemeriksaan. Waktu tidak berhenti; saat habis jawaban dikumpulkan otomatis.');
             button.textContent = 'Periksa izin pengawas';
         } else if (wasLocked) {
             if (!content) { window.location.reload(); return; }
-            gate('Pengawas mengizinkan lanjut', `Hitungan saat ini ${state.violations}/2. Tetap ikuti aturan ujian. Waktu dan jawaban tidak direset.`);
+            gate('Pengawas mengizinkan lanjut', `Hitungan saat ini ${state.violations}/${violationLimit}. Tetap ikuti aturan ujian. Waktu dan jawaban tidak direset.`);
             button.textContent = 'Kembali ke mode ujian';
         } else if (!accepted && state.violations > 0 && !queue.length) {
-            gate(`Peringatan ${state.violations}/2`, 'Aktivitas di luar mode ujian terdeteksi. Tutup bubble/notifikasi dan kembali ke layar penuh. Jika terjadi lagi hingga batas dua, ujian dikunci untuk pengawas.');
+            gate(`Peringatan ${state.violations}/${violationLimit}`, 'Aktivitas di luar mode ujian terdeteksi. Tutup bubble/notifikasi dan kembali ke layar penuh. Jika terjadi lagi hingga batas pelanggaran, ujian dikunci untuk pengawas.');
             button.textContent = 'Saya paham, kembali ke ujian';
         }
     };

@@ -197,8 +197,8 @@ class ExamFlyerTest extends TestCase
         $this->actingAs($principal)->get(route('exam-flyers.warnings', ['assessment_period_id' => $period->id]))
             ->assertOk()->assertSee('SMK ISLAM BAHAGIA')->assertSee('FLYER ASESMEN')->assertSee('Peringatan pelanggaran')
             ->assertSee('Asesmen Sumatif Akhir Semester Ganjil')->assertSee('TAHUN AJARAN 2026/2027')
-            ->assertSee('Pelanggaran pertama: peringatan. Kedua: ujian terkunci.')
-            ->assertSee('Waktu ujian tetap berjalan saat terkunci.')->assertSee('maksimal 2 kali')
+            ->assertSee('Ujian terkunci pada pelanggaran ke-3.')
+            ->assertSee('Waktu ujian tetap berjalan saat terkunci.')->assertSee('maksimal 3 kali')
             ->assertSee('images/logo-ypmi-bahagia.jpeg')->assertDontSee('Kode uji coba');
         $this->get(route('exam-flyers.warnings'))->assertSessionHasErrors('assessment_period_id');
         $teacher = User::factory()->create(['role' => UserRole::Teacher]);

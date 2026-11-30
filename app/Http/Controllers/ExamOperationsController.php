@@ -177,7 +177,7 @@ class ExamOperationsController extends Controller
             'canRestart' => $canUseReset && $assignment->examSession->status !== SessionStatus::Closed
                 && now()->lt($assignment->examSession->ends_at),
             'canResetViolations' => $canUseReset && $attempt->status === AttemptStatus::InProgress
-                && $attempt->security_enabled && $attempt->violation_count >= ExamSecurityService::LIMIT
+                && $attempt->security_enabled && ExamSecurityService::canResetCount($attempt->violation_count, $attempt->security_locked_at !== null)
                 && ! app(ExamAttemptService::class)->isExpired($attempt->setRelation('assignment', $assignment)),
         ])->header('Cache-Control', 'private, no-store');
     }
@@ -639,7 +639,7 @@ class ExamOperationsController extends Controller
         $locked = ExamAttempt::query()
             ->where('status', AttemptStatus::InProgress)
             ->where('security_enabled', true)
-            ->where('violation_count', '>=', ExamSecurityService::LIMIT)
+            ->where('violation_count', '>=', ExamSecurityService::PREVIOUS_LOCK_LIMIT)
             ->whereNotNull('security_locked_at')
             ->whereHas('assignment', fn (Builder $query) => $this->filterRosterSearch($query->visibleInRoster(), $filters['activity_q'] ?? null)
                 ->whereIn('exam_session_id', $sessions->select('id')))
@@ -657,7 +657,7 @@ class ExamOperationsController extends Controller
         }
 
         $message = $locked->isEmpty()
-            ? 'Tidak ada peserta terkunci dengan '.ExamSecurityService::LIMIT.' pelanggaran pada sesi berjalan sesuai filter.'
+            ? 'Tidak ada peserta terkunci yang memenuhi syarat reset pada sesi berjalan sesuai filter.'
             : $reset.' peserta berhasil direset. '.($locked->count() - $reset).' dilewati karena status berubah, waktu habis, atau batas pemulihan tercapai.';
 
         return redirect()->to(route('operations.index', $filters).'#aktivitas-pengerjaan')->with('activity_reset_status', $message);

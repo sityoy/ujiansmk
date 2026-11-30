@@ -145,7 +145,7 @@
                                 <td>{{ $participant->last_seen_at?->timezone('Asia/Jakarta')->format('d/m/Y H:i:s') ?? '—' }}</td>
                             @endif
                             <td>{{ $score ?? '—' }}@if ($grading && $grading !== \App\Enums\GradingStatus::Automatic)<br><span class="muted">{{ $grading->label() }}</span>@endif</td>
-                            <td class="number">{{ $incidents ?? 0 }}{{ $attempt?->security_enabled ? '/2' : '' }}</td>
+                            <td class="number">{{ $incidents ?? 0 }}{{ $attempt?->security_enabled ? '/'. \App\Services\Exams\ExamSecurityService::LIMIT : '' }}</td>
                         </tr>
                     @empty
                         <tr><td colspan="{{ count($headers) }}">Tidak ada peserta sesuai filter.</td></tr>

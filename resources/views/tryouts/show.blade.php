@@ -8,7 +8,7 @@
     @php($shuffleOptions = $optionOrder->shouldShuffle($trialExam->questionBank?->subject))
     <div id="exam-security"
         data-state-url="{{ route('tryout.security', [$trialExam, $attempt]) }}"
-        data-event-url="{{ route('tryout.incident', [$trialExam, $attempt]) }}"
+        data-violation-limit="{{ \App\Services\Exams\TrialExamSecurityService::LIMIT }}" data-event-url="{{ route('tryout.incident', [$trialExam, $attempt]) }}"
         data-index-url="{{ route('tryout.result', [$trialExam, $attempt]) }}"
         data-attempt-id="trial-{{ $attempt->id }}"
         data-count="{{ $attempt->violation_count }}"
@@ -16,7 +16,7 @@
         <div id="security-panel" role="dialog" aria-modal="true" aria-labelledby="security-title" class="fixed inset-0 z-50 overflow-y-auto bg-slate-950/95 p-3 backdrop-blur sm:p-6">
             <section class="mx-auto mt-3 max-w-xl rounded-3xl border border-amber-400/30 bg-slate-900 p-4 shadow-xl sm:mt-12 sm:p-6">
                 <div class="flex flex-wrap items-center justify-between gap-2">
-                    <p class="text-xs font-semibold uppercase tracking-widest text-amber-300">Pengawasan uji coba · batas 2 pelanggaran</p>
+                    <p class="text-xs font-semibold uppercase tracking-widest text-amber-300">Pengawasan uji coba · batas {{ \App\Services\Exams\TrialExamSecurityService::LIMIT }} pelanggaran</p>
                     <x-theme-picker />
                 </div>
                 <h2 id="security-title" class="mt-4 text-2xl font-semibold">Siap masuk mode ujian?</h2>
@@ -53,7 +53,7 @@
                 <button id="retry-save" type="button" hidden class="mt-2 rounded-lg border border-rose-300/30 px-3 py-2 text-xs text-rose-200">Coba simpan lagi</button>
             </div>
             <div class="flex items-center justify-end">
-                <span id="security-count" class="rounded-xl bg-rose-400/10 px-3 py-2 text-xs text-rose-200">Pelanggaran {{ $attempt->violation_count }}/2</span>
+                <span id="security-count" class="rounded-xl bg-rose-400/10 px-3 py-2 text-xs text-rose-200">Pelanggaran {{ $attempt->violation_count }}/{{ \App\Services\Exams\TrialExamSecurityService::LIMIT }}</span>
             </div>
             <x-exam-text-size />
         </div>
@@ -191,5 +191,5 @@
         updateTimer();
         setInterval(updateTimer, 1000);
     </script>
-    <script src="{{ asset('js/exam-security.js') }}?v=20261119-1" defer></script>
+    <script src="{{ asset('js/exam-security.js') }}?v=20261130-2" defer></script>
 @endsection

@@ -60,7 +60,7 @@
             <h4 class="font-semibold text-white">Jika ada peringatan atau gangguan</h4>
             <ul class="mt-2 list-disc space-y-1 pl-5">
                 <li><strong>Pelanggaran pertama</strong> memunculkan peringatan. Baca petunjuknya, lalu gunakan tombol yang tersedia untuk kembali ke ujian.</li>
-                <li><strong>Pelanggaran kedua</strong> mengunci ujian. Segera panggil pengawas. Waktu tetap berjalan.</li>
+                <li><strong>Pelanggaran ke-{{ \App\Services\Exams\ExamSecurityService::LIMIT }}</strong> mengunci ujian. Segera panggil pengawas. Waktu tetap berjalan.</li>
                 <li>Jika jawaban gagal disimpan, pilih <strong>Coba simpan lagi</strong> saat tombolnya muncul. Hubungi pengawas jika masalah berlanjut. Biarkan halaman ujian tetap terbuka.</li>
             </ul>
         </div>

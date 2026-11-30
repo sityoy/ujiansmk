@@ -197,6 +197,9 @@
                             @endforeach
                         </select>
                     </label>
+                    <label class="flex items-center gap-2 px-2 py-2 text-sm text-slate-300">
+                        <input type="checkbox" name="history" value="1"> Sertakan riwayat insiden
+                    </label>
                     <button type="submit" class="rounded-xl bg-cyan-400 px-3 py-2 text-sm font-semibold text-slate-950">Buat Tautan</button>
                 </form>
             </div>
@@ -309,7 +312,7 @@
                         class="mt-3 space-y-3" onsubmit="return confirm('Reset pelanggaran semua peserta yang terkunci sesuai filter? Peserta yang memenuhi syarat akan melanjutkan ujian yang sama.')">
                         @csrf
                         <p class="text-sm text-slate-300">{{ $activityClassLabel }} · {{ $activitySubjectLabel }} · {{ $filters['activity_date'] ?? $filters['date'] ?? ($weekdays[$selectedWeekday] ?? 'Semua Hari') }}@isset($filters['session_search']) · Mapel “{{ $filters['session_search'] }}”@endisset @isset($filters['activity_q']) · Peserta “{{ $filters['activity_q'] }}”@endisset. Reset berlaku di seluruh halaman tabel dalam filter ini.</p>
-                        <p class="text-xs text-slate-400">Berlaku untuk peserta terkunci yang sudah mencapai dua pelanggaran. Hitungan kembali ke 0 dan peserta melanjutkan dengan jawaban, batas waktu, dan riwayat yang sudah tercatat. Setiap reset memakai satu jatah per peserta.</p>
+                        <p class="text-xs text-slate-400">Berlaku untuk peserta terkunci yang memenuhi syarat reset. Hitungan kembali ke 0 dan peserta melanjutkan dengan jawaban, batas waktu, dan riwayat yang sudah tercatat. Setiap reset memakai satu jatah per peserta.</p>
                         <label for="reset-locked-reason" class="block text-sm text-slate-300">Alasan reset
                             <textarea id="reset-locked-reason" name="reason" required minlength="5" maxlength="1000" rows="2"
                                 class="mt-1 w-full rounded-lg border border-white/10 bg-slate-950 p-2 text-sm text-white">{{ old('reason') }}</textarea>

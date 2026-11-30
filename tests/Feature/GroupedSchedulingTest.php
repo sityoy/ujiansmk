@@ -238,13 +238,23 @@ class GroupedSchedulingTest extends TestCase
             ->assertSessionHasNoErrors();
         $session = $components[0]->examSessions()->sole();
         $assignment = $session->assignments()->whereHas('student', fn ($students) => $students->where('full_name', 'Peserta Bersama 33'))->sole();
-        ExamAttempt::create([
+        $attempt = ExamAttempt::create([
             'exam_assignment_id' => $assignment->id,
             'status' => AttemptStatus::Submitted,
             'score' => 98.73,
             'started_at' => now(),
             'device_session_hash' => str_repeat('a', 64),
-            'violation_count' => 3,
+            'violation_count' => 3, 'security_enabled' => true,
+        ]);
+
+        $attempt->securityIncidents()->create([
+            'category' => 'tab_hidden', 'occurred_at' => now(),
+            'details' => ['counted' => true, 'context' => ['viewport_width' => 437]],
+        ]);
+        $assignment->attemptResets()->create([
+            'original_attempt_id' => 999, 'performed_by_user_id' => auth()->id(), 'reason' => 'Akses internal operator',
+            'snapshot' => ['security_incidents' => [['category' => 'fullscreen_exit', 'occurred_at' => now()->toIso8601String(),
+                'details' => ['counted' => false, 'reason' => 'Catatan rahasia']]]],
         ]);
 
         $otherSubject = Subject::create(['code' => 'PB-INF', 'name' => 'Informatika Bersama', 'is_active' => true]);
@@ -267,6 +277,8 @@ class GroupedSchedulingTest extends TestCase
             ->assertRedirect(route('operations.index').'#tautan-pemantauan')
             ->assertSessionHas('participantMonitorLink.year', $year->name);
         $link = session('participantMonitorLink.url');
+        $this->post(route('operations.participant-monitor-links.store'), ['history' => '1'])->assertRedirect();
+        $historyLink = session('participantMonitorLink.url');
 
         $this->actingAs($components[0]->teacher)
             ->get(route('operations.index'))->assertOk()->assertDontSee('Buat Tautan');
@@ -291,6 +303,19 @@ class GroupedSchedulingTest extends TestCase
             ->assertViewHas('participants', fn ($rows) => $rows->total() === 1 && !isset($rows->first()->score));
         $this->get($link.'&subject_id='.$otherSubject->id.'&date=2026-11-11')
             ->assertOk()->assertSee('Tidak ada peserta sesuai filter.');
+        $this->get($link.'&history=1')->assertForbidden();
+        $this->get($link.'&class_scope=grade%3A10&date=2026-11-11')
+            ->assertOk()->assertSee('Semua Kelas X')->assertSee('Rabu, 11 November 2026')
+            ->assertDontSee('Peserta XI-1')->assertDontSee('Berpindah tab/aplikasi')
+            ->assertViewHas('participants', fn ($rows) => $rows->total() === 36);
+        $withHistory = $this->get($historyLink.'&class_scope=grade%3A10&q=Peserta%20Bersama%2033');
+        $withHistory->assertOk()->assertSee('3/3 pelanggaran aktif')
+            ->assertSeeInOrder(['Keluar layar penuh', 'Ujian diulang oleh pengawas', 'Berpindah tab/aplikasi'])
+            ->assertDontSee('Catatan rahasia')->assertDontSee('Akses internal operator')
+            ->assertDontSee('viewport_width')->assertDontSee('PRIVATE-NIS-33')->assertDontSee('98.73');
+        $this->get($withHistory->viewData('participants')->url(1))->assertOk()->assertSee('Berpindah tab/aplikasi');
+        $this->get($link.'&class_scope=grade%3A99')->assertStatus(422);
+
         $this->get($link.'&date=invalid')->assertStatus(422);
         $this->get(str_replace('/pemantauan-peserta/'.$year->id, '/pemantauan-peserta/'.$otherYear->id, $link))->assertForbidden();
         $this->travel(8)->days();
