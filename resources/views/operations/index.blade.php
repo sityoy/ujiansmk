@@ -5,13 +5,28 @@
 @section('heading', 'Pemantauan Peserta')
 
 @section('content')
-    @php($statusLabels = ['draft' => 'Draf', 'published' => 'Terbit', 'active' => 'Aktif', 'closed' => 'Ditutup'])
+    @php
+        $statusLabels = ['draft' => 'Draf', 'published' => 'Terbit', 'active' => 'Aktif', 'closed' => 'Ditutup'];
+        $selectedWeekday = (int) ($filters['weekday'] ?? 0);
+        $selectedClassId = (int) ($filters['activity_class_id'] ?? 0);
+        $refreshSeconds = (int) ($filters['activity_refresh'] ?? 30);
+        $sessionPageOptions = request()->only('sessions_per_page', 'attempts_per_page', 'trials_per_page');
+        $activityContext = request()->only('sessions_page', 'trials_page') + $sessionPageOptions;
+        $weekdayLinks = Illuminate\Support\Arr::only($filters, ['academic_year_id', 'status', 'activity_refresh']) + $sessionPageOptions;
+        $classLinks = Illuminate\Support\Arr::except($filters, ['activity_class_id']) + $activityContext;
+        $refreshUrl = route('operations.activity', $filters + $activityContext + ['attempts_page' => $activity->currentPage()]);
+        $activityClassLabel = $selectedClassId
+            ? ($activityClasses->firstWhere('id', $selectedClassId)?->name ?? 'Kelas yang dipilih')
+            : 'Semua Kelas';
+    @endphp
 
     @if ($errors->any())
         <div class="mb-6 rounded-2xl border border-rose-400/20 bg-rose-400/10 px-4 py-3 text-sm text-rose-200">{{ $errors->first() }}</div>
     @endif
 
     <form method="GET" class="mb-6 grid gap-3 rounded-2xl border border-white/10 bg-white/[0.035] p-4 md:grid-cols-4">
+        @if ($refreshSeconds === 60)<input type="hidden" name="activity_refresh" value="60">@endif
+        @if ($selectedWeekday)<input type="hidden" name="weekday" value="{{ $selectedWeekday }}">@endif
         <label class="text-xs text-slate-400">Tahun ajaran
             <select name="academic_year_id" class="mt-2 w-full rounded-lg border border-white/10 bg-slate-950 px-3 py-2.5 text-sm">
                 <option value="">Semua tahun ajaran</option>
@@ -28,7 +43,7 @@
             </select>
         </label>
         <div class="flex items-end gap-3"><button class="rounded-lg bg-cyan-400 px-4 py-2.5 text-sm font-semibold text-slate-950">Terapkan</button><a href="{{ route('operations.index') }}" class="py-2.5 text-sm text-slate-400">Reset</a></div>
-        <p class="text-xs text-slate-500 md:col-span-4">Ringkasan dan aktivitas mengikuti filter. Data dimuat {{ now()->format('d/m/Y H:i:s') }}; muat ulang untuk melihat pembaruan.</p>
+        <p class="text-xs text-slate-500 md:col-span-4">Filter sesi juga berlaku pada ringkasan dan Aktivitas Pengerjaan Terbaru.</p>
     </form>
 
     @if (in_array(auth()->user()->role->value, ['super_admin', 'committee', 'principal'], true))
@@ -55,12 +70,19 @@
         @endforeach
     </div>
 
-    <section class="mt-6 rounded-3xl border border-white/10 bg-white/[0.035] p-6">
+    <section id="sesi-ujian" class="mt-6 scroll-mt-24 rounded-3xl border border-white/10 bg-white/[0.035] p-6">
         <div class="mb-5">
             <p class="text-xs font-semibold uppercase tracking-[0.18em] text-cyan-300">Sesi</p>
             <h2 class="mt-2 text-xl font-semibold text-white">Kontrol status sesi ujian</h2>
             <p class="mt-2 text-sm text-slate-500">Penutupan mengumpulkan jawaban dan menandai peserta yang belum mulai sebagai tidak hadir ujian jika waktu mulai sudah tercapai. Sesi tidak dapat dibuka ulang.</p>
         </div>
+        <nav aria-label="Pilih hari sesi" class="mb-5 flex flex-wrap gap-2">
+            @foreach ([0 => 'Semua Hari'] + $weekdays as $day => $label)
+                <a href="{{ route('operations.index', $weekdayLinks + ($day ? ['weekday' => $day] : [])) }}#sesi-ujian"
+                    @if ($day === $selectedWeekday && empty($filters['date'])) aria-current="page" @endif
+                    class="rounded-xl border px-4 py-2 text-sm {{ $day === $selectedWeekday && empty($filters['date']) ? 'border-cyan-400/40 bg-cyan-400/10 text-cyan-300' : 'border-white/10 text-slate-400' }}">{{ $label }}</a>
+            @endforeach
+        </nav>
         <div class="grid gap-3 xl:grid-cols-2">
             @forelse ($sessions as $session)
                 <div class="rounded-2xl border border-white/10 bg-slate-950/40 p-4">
@@ -96,7 +118,7 @@
                     </div>
                 </div>
             @empty
-                <p class="text-sm text-slate-500">Belum ada sesi ujian. Buat jadwal terlebih dahulu.</p>
+                <p class="text-sm text-slate-500">Tidak ada sesi ujian sesuai filter.</p>
             @endforelse
         </div>
         <div class="mt-5">{{ $sessions->links() }}</div>
@@ -142,30 +164,74 @@
         <div class="mt-5">{{ $trialExams->links() }}</div>
     </section>
 
-    <section class="mt-6 overflow-hidden rounded-3xl border border-white/10 bg-white/[0.035]">
+    <section id="aktivitas-pengerjaan" class="mt-6 scroll-mt-24 overflow-hidden rounded-3xl border border-white/10 bg-white/[0.035]">
         <div class="border-b border-white/10 p-6">
-            <h2 class="text-xl font-semibold text-white">Aktivitas pengerjaan terbaru</h2>
-            <p class="mt-1 text-sm text-slate-500">Waktu simpan terakhir bukan penanda siswa sedang online. Insiden browser perlu diperiksa pengawas, bukan otomatis bukti kecurangan.</p>
+            <div class="flex flex-wrap items-start justify-between gap-4">
+                <div>
+                    <h2 class="text-xl font-semibold text-white">Aktivitas pengerjaan terbaru</h2>
+                    <p class="mt-1 text-sm text-slate-500">Peserta yang belum mulai tetap tercantum. Pembaruan terakhir <span data-activity-updated>{{ now()->format('H:i:s') }}</span>.</p>
+                </div>
+                <form method="GET" action="{{ route('operations.index') }}#aktivitas-pengerjaan" class="flex flex-wrap items-end gap-2">
+                    @include('pagination.query-inputs', ['values' => request()->except('activity_refresh'), 'prefix' => null])
+                    <label class="text-xs text-slate-400">Perbarui otomatis saat tab aktif
+                        <select name="activity_refresh" class="mt-1 block rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-sm text-slate-200">
+                            <option value="30" @selected($refreshSeconds === 30)>30 detik</option>
+                            <option value="60" @selected($refreshSeconds === 60)>60 detik</option>
+                        </select>
+                    </label>
+                    <button class="rounded-xl bg-cyan-400 px-3 py-2 text-sm font-semibold text-slate-950">Terapkan</button>
+                </form>
+            </div>
+            <nav aria-label="Kelas aktivitas peserta" class="mt-4 flex flex-wrap gap-2">
+                @foreach ([0 => 'Semua Kelas'] + $activityClasses->pluck('name', 'id')->all() as $classId => $label)
+                    <a href="{{ route('operations.index', $classLinks + ($classId ? ['activity_class_id' => $classId] : [])) }}#aktivitas-pengerjaan"
+                        @if ($classId === $selectedClassId) aria-current="page" @endif
+                        class="rounded-xl border px-4 py-2 text-sm {{ $classId === $selectedClassId ? 'border-cyan-400/40 bg-cyan-400/10 text-cyan-300' : 'border-white/10 text-slate-400' }}">{{ $label }}</a>
+                @endforeach
+            </nav>
+            @if (\Illuminate\Support\Facades\Route::has('operations.activity.reset-locked')
+                && in_array(auth()->user()->role->value, ['super_admin', 'committee', 'principal'], true))
+                @if (session('activity_reset_status'))
+                    <p role="status" class="mt-4 rounded-xl border border-cyan-400/30 p-3 text-sm text-cyan-300">{{ session('activity_reset_status') }}</p>
+                @endif
+                <details class="mt-4 rounded-xl border border-amber-300/30 p-4" @if ($errors->activityReset->any()) open @endif>
+                    <summary class="cursor-pointer text-sm font-semibold text-amber-300">Reset Semua yang Terkunci</summary>
+                    <form method="POST" action="{{ route('operations.activity.reset-locked', $filters) }}"
+                        class="mt-3 space-y-3" onsubmit="return confirm('Reset pelanggaran semua peserta yang terkunci sesuai filter? Peserta yang memenuhi syarat akan melanjutkan ujian yang sama.')">
+                        @csrf
+                        <p class="text-sm text-slate-300">{{ $activityClassLabel }} · {{ $filters['date'] ?? ($weekdays[$selectedWeekday] ?? 'Semua Hari') }}. Reset berlaku di seluruh halaman tabel dalam filter ini.</p>
+                        <p class="text-xs text-slate-400">Pelanggaran kembali ke 0 dan kunci dibuka. Jawaban, waktu, dan riwayat ujian tetap tersimpan. Setiap reset memakai satu jatah pemulihan peserta.</p>
+                        <label for="reset-locked-reason" class="block text-sm text-slate-300">Alasan reset
+                            <textarea id="reset-locked-reason" name="reason" required minlength="5" maxlength="1000" rows="2"
+                                class="mt-1 w-full rounded-lg border border-white/10 bg-slate-950 p-2 text-sm text-white">{{ old('reason') }}</textarea>
+                        </label>
+                        @error('reason', 'activityReset')<p class="text-sm text-rose-200">{{ $message }}</p>@enderror
+                        <button type="submit" class="rounded-xl bg-amber-400 px-4 py-2 text-sm font-semibold text-slate-950">Reset pelanggaran dan buka kunci</button>
+                    </form>
+                </details>
+            @endif
         </div>
-        <div class="overflow-x-auto">
-            <table class="data-grid min-w-full text-left text-sm">
-                <thead class="bg-slate-950/60 text-xs uppercase tracking-wider text-slate-500"><tr><th class="px-5 py-4">Siswa</th><th class="px-5 py-4">Mapel</th><th class="px-5 py-4">Status</th><th class="px-5 py-4">Simpan terakhir</th><th class="px-5 py-4">Nilai</th><th class="px-5 py-4">Insiden</th></tr></thead>
-                <tbody class="divide-y divide-white/5">
-                    @forelse ($attempts as $attempt)
-                        <tr>
-                            <td class="px-5 py-4 font-medium text-white">{{ $attempt->assignment->student->full_name }}</td>
-                            <td class="px-5 py-4 text-slate-400">{{ $attempt->assignment->assessmentSubject->subject->name }}</td>
-                            <td class="px-5 py-4 text-slate-300">{{ str($attempt->status->value)->replace('_', ' ')->title() }}</td>
-                            <td class="px-5 py-4 text-slate-400">{{ $attempt->last_seen_at?->format('d/m/Y H:i:s') ?? '—' }}</td>
-                            <td class="px-5 py-4 text-slate-300">{{ $attempt->score ?? '—' }}@if ($attempt->grading_status->value === 'pending')<br><span class="text-xs text-amber-300">Menunggu koreksi</span>@endif</td>
-                            <td class="px-5 py-4 {{ $attempt->violation_count ? 'text-rose-300' : 'text-slate-500' }}">{{ $attempt->violation_count }}</td>
-                        </tr>
-                    @empty
-                        <tr><td colspan="6" class="px-6 py-12 text-center text-slate-500">Belum ada aktivitas pengerjaan.</td></tr>
-                    @endforelse
-                </tbody>
-            </table>
-        </div>
-        <div class="p-5">{{ $attempts->links() }}</div>
+        <div data-activity-content>@include('operations.activity-table')</div>
     </section>
+    <script src="{{ asset('js/participant-polling.js') }}?v=2"></script>
+    <script>
+        (() => {
+            const activity = document.querySelector('[data-activity-content]');
+            const updated = document.querySelector('[data-activity-updated]');
+            let lastTable = activity.innerHTML.trim();
+            window.startParticipantPolling({
+                url: @json($refreshUrl),
+                interval: @json($refreshSeconds) * 1000,
+                update(data) {
+                    updated.textContent = data.updated_at;
+                    const nextTable = data.html.trim();
+                    if (nextTable === lastTable || activity.contains(document.activeElement)) return;
+                    const scrollLeft = activity.querySelector('[data-activity-scroll]').scrollLeft;
+                    activity.innerHTML = data.html;
+                    activity.querySelector('[data-activity-scroll]').scrollLeft = scrollLeft;
+                    lastTable = nextTable;
+                },
+            });
+        })();
+    </script>
 @endsection

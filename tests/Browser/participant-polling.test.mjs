@@ -61,3 +61,40 @@ test('participant polling pauses when hidden, avoids overlaps, and limits the re
     assert.equal(updates[0].data.statistics.total, 80);
     assert.equal(updates[0].visible.length, 50);
 });
+
+test('activity polling supports 60 seconds and keeps the selected day, class, and page', async () => {
+    const window = {location: {origin: 'https://cbt.example'}};
+    const document = {hidden: false, addEventListener: () => {}};
+    let time = 0;
+    let tick;
+    let requestedUrl;
+    let updatedHtml;
+
+    runInNewContext(pollingScript, {
+        window, document, URL, AbortController,
+        Date: {now: () => time},
+        setInterval: (handler, interval) => {
+            assert.equal(interval, 60000);
+            tick = handler;
+        },
+        setTimeout: () => 1,
+        clearTimeout: () => {},
+        fetch: async (url) => {
+            requestedUrl = url;
+            return {ok: true, json: async () => ({html: '<table></table>'})};
+        },
+    });
+    window.startParticipantPolling({
+        url: '/operations/activity?weekday=1&activity_class_id=3&attempts_page=2',
+        interval: 60000,
+        update: (data) => { updatedHtml = data.html; },
+    });
+
+    time = 30000;
+    await tick();
+    assert.equal(requestedUrl, undefined);
+    time = 60000;
+    await tick();
+    assert.equal(requestedUrl.search, '?weekday=1&activity_class_id=3&attempts_page=2');
+    assert.equal(updatedHtml, '<table></table>');
+});

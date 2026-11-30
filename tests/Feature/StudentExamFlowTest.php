@@ -726,6 +726,71 @@ class StudentExamFlowTest extends TestCase
         $this->assertSame(1, (int) $attempt->fresh()->security_lock_version);
     }
 
+    public function test_bulk_reset_unlocks_only_eligible_participants_in_the_filtered_class_and_keeps_their_answers(): void
+    {
+        [$student, $assignment, $questions] = $this->makeExam();
+        $attempt = $this->startAttempt($assignment);
+        $attempts = app(ExamAttemptService::class);
+        $deadline = $attempts->deadline($attempt)->toIso8601String();
+        $attempts->saveAnswer($attempt, $questions[0], 'A');
+        $this->lockAttempt($student, $attempt);
+
+        $session = $assignment->examSession;
+        $locked = $this->startAttempt($this->additionalParticipant($session, 'LOCKED', 'Peserta Terkunci'));
+        $limited = $this->startAttempt($this->additionalParticipant($session, 'LIMIT', 'Peserta Batas Reset'));
+        $warning = $this->startAttempt($this->additionalParticipant($session, 'WARN', 'Peserta Peringatan'));
+
+        $component = $session->assessmentSubject;
+        $otherClass = $component->schoolClass->replicate()->fill(['name' => 'IX-3']);
+        $otherClass->save();
+        $otherComponent = $component->replicate()->fill(['school_class_id' => $otherClass->id]);
+        $otherComponent->save();
+        $otherSession = $session->replicate()->fill(['assessment_subject_id' => $otherComponent->id]);
+        $otherSession->save();
+        foreach ($component->questions as $question) {
+            $otherComponent->questions()->save($question->replicate());
+        }
+        $outside = $this->startAttempt($this->additionalParticipant($otherSession, 'OTHER', 'Peserta Kelas Lain'));
+        foreach ([$locked, $limited, $outside] as $record) {
+            $record->update(['violation_count' => 2, 'security_locked_at' => now(), 'security_lock_version' => 1]);
+        }
+        $limited->assignment->forceFill(['security_reset_count' => 2])->save();
+        $warning->update(['violation_count' => 1]);
+
+        $filters = ['date' => now()->toDateString(), 'activity_class_id' => $component->school_class_id];
+        $index = route('operations.index', $filters);
+        $url = route('operations.activity.reset-locked', $filters);
+        $reason = 'Gangguan perangkat sudah diverifikasi oleh panitia.';
+        $proctor = User::factory()->create(['role' => UserRole::Proctor]);
+        $this->actingAs($proctor)->get($index)->assertOk()->assertDontSee('Reset Semua yang Terkunci');
+        $this->post($url, ['reason' => $reason])->assertForbidden();
+
+        $committee = User::factory()->create(['role' => UserRole::Committee]);
+        $this->actingAs($committee)->get($index)->assertOk()->assertSee('Reset Semua yang Terkunci');
+        $this->from($index)->post($url, ['reason' => ''])->assertSessionHasErrors('reason', null, 'activityReset');
+        $this->post($url, ['reason' => $reason])
+            ->assertRedirect($index.'#aktivitas-pengerjaan')->assertSessionHasNoErrors()
+            ->assertSessionHas('activity_reset_status', fn ($message) => str_starts_with($message, '2 peserta berhasil direset. 1 dilewati'));
+
+        foreach ([$attempt, $locked] as $record) {
+            $record->refresh();
+            $this->assertNull($record->security_locked_at);
+            $this->assertSame(0, (int) $record->violation_count);
+            $this->assertSame(1, (int) $record->assignment->security_reset_count);
+            $audit = $record->securityIncidents()->where('category', 'supervisor_reset')->sole();
+            $this->assertSame($reason, $audit->details['reason']);
+            $this->assertSame($committee->id, $audit->details['reviewer_id']);
+        }
+        $this->assertSame($deadline, $attempts->deadline($attempt)->toIso8601String());
+        $this->assertSame(1, $attempt->answers()->count());
+        $this->assertNotNull($limited->fresh()->security_locked_at);
+        $this->assertNotNull($outside->fresh()->security_locked_at);
+        $this->assertSame(1, (int) $warning->fresh()->violation_count);
+
+        $this->post($url, ['reason' => $reason])->assertSessionHasNoErrors();
+        $this->assertSame(1, (int) $locked->assignment()->sole()->security_reset_count);
+    }
+
     public function test_reset_violations_requires_a_reason_and_an_active_attempt(): void
     {
         [$student, $assignment] = $this->makeExam();
@@ -1213,16 +1278,21 @@ class StudentExamFlowTest extends TestCase
     public function test_operations_date_and_year_filters_scope_both_statistics_and_attempts(): void
     {
         [, $assignment] = $this->makeExam();
-        $this->startAttempt($assignment);
         $proctor = User::factory()->create(['role' => UserRole::Proctor]);
+        $activityUrl = route('operations.activity', ['date' => now()->toDateString()]);
+        $before = $this->actingAs($proctor)->getJson($activityUrl)->assertOk()->json('html');
+        $this->assertStringContainsString('Belum mulai', $before);
+        $this->startAttempt($assignment);
+        $after = $this->getJson($activityUrl)->assertOk()->json('html');
+        $this->assertStringContainsString('Mengerjakan', $after);
         $year = $assignment->assessmentSubject->assessmentPeriod->academic_year_id;
 
         $this->actingAs($proctor)->get(route('operations.index', ['academic_year_id' => $year, 'date' => now()->toDateString()]))
             ->assertOk()->assertViewHas('statistics', fn ($stats) => $stats['startedAttempts'] === 1)
-            ->assertViewHas('attempts', fn ($attempts) => $attempts->total() === 1);
+            ->assertViewHas('activity', fn ($activity) => $activity->total() === 1);
         $this->get(route('operations.index', ['date' => now()->addDay()->toDateString()]))
             ->assertOk()->assertViewHas('statistics', fn ($stats) => $stats['startedAttempts'] === 0)
-            ->assertViewHas('attempts', fn ($attempts) => $attempts->total() === 0);
+            ->assertViewHas('activity', fn ($activity) => $activity->total() === 0);
         $this->getJson(route('operations.index', ['date' => 'invalid']))->assertUnprocessable();
     }
 

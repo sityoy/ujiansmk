@@ -1,5 +1,4 @@
-window.startParticipantPolling = ({url, rows, parameter, rowKey, update}) => {
-    const interval = 30000;
+window.startParticipantPolling = ({url, rows = [], parameter, rowKey, update, interval = 30000}) => {
     let lastRequest = Date.now();
     let loading = false;
 
