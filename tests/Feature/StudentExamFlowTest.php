@@ -1468,8 +1468,15 @@ class StudentExamFlowTest extends TestCase
         $report = route('reports.exam-results.print', [$component->assessmentPeriod, $component->schoolClass]);
         $this->actingAs($teacher)->get(route('grading.show', $attempt))->assertOk()
             ->assertSee('Nilai PG')->assertSee('3,00')->assertSee('Nilai Isian Singkat')->assertSee('Nilai Esai');
-        $this->put(route('grading.update', $attempt), ['scores' => [$short->id => 4, $essay->id => null]])
-            ->assertSessionHasNoErrors();
+        $filters = ['school_class_id' => $component->school_class_id, 'page' => 1, 'per_page' => 15];
+        $gradePage = route('grading.show', [$attempt, ...$filters]);
+        $this->get(route('grading.index', $filters))->assertOk()->assertSee($gradePage);
+        $this->get($gradePage)->assertOk()
+            ->assertSee(route('grading.index', $filters).'#daftar-koreksi')
+            ->assertSee('data-grading-form', false);
+        $this->putJson(route('grading.update', $attempt), ['scores' => [$short->id => 4, $essay->id => null]])
+            ->assertOk()->assertJsonPath('score', null)
+            ->assertJsonPath('components.short_answer', 100)->assertJsonPath('components.essay', null);
         $this->assertNull($attempt->fresh()->score);
         $before = $this->get($report)->assertOk()->assertSee('Menunggu koreksi')->assertSee('Sementara');
         $row = $before->viewData('rows')->firstWhere('student.id', $assignment->student_id);
@@ -1477,7 +1484,10 @@ class StudentExamFlowTest extends TestCase
         $this->assertSame(83.5, $row['average']);
         $this->assertNull($row['rank']);
 
-        $this->put(route('grading.update', $attempt), ['scores' => [$essay->id => 3]])->assertSessionHasNoErrors();
+        $this->putJson(route('grading.update', $attempt), ['scores' => [$essay->id => 100]])
+            ->assertUnprocessable()->assertJsonValidationErrors('scores.'.$essay->id);
+        $this->putJson(route('grading.update', $attempt), ['scores' => [$essay->id => 3]])
+            ->assertOk()->assertJsonPath('score', '36.50')->assertJsonPath('components.essay', 50);
         $after = $this->get($report)->assertOk()->assertDontSee('Menunggu koreksi');
         $row = $after->viewData('rows')->firstWhere('student.id', $assignment->student_id);
         $this->assertSame(['multiple_choice' => 3.0, 'short_answer' => 100.0, 'essay' => 50.0], $row['results'][$component->id]['components']);

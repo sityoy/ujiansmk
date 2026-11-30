@@ -10,6 +10,7 @@
         $selectedClassId = (int) ($filters['class_id'] ?? 0);
         $classFilter = $selectedClassId ? ['class_id' => $selectedClassId] : [];
         $classLinkFilters = request()->only('q', 'status', 'per_page');
+        $returnFilters = $filters + ['page' => $participants->currentPage()] + request()->only('per_page');
         $progressUrl = route('tryouts.progress', [$trialExam, ...$classFilter]);
     @endphp
 
@@ -77,7 +78,7 @@
         @endforeach
     </div>
 
-    <section class="mt-6 overflow-hidden rounded-3xl border border-white/10 bg-white/[0.035]">
+    <section id="peserta-uji-coba" class="mt-6 scroll-mt-24 overflow-hidden rounded-3xl border border-white/10 bg-white/[0.035]">
         <div class="border-b border-white/10 p-5">
             <h2 class="text-lg font-semibold">Peserta · {{ $classes->firstWhere('id', $selectedClassId)?->name ?? 'Semua Kelas' }}</h2>
             <p class="mt-1 text-xs text-slate-500">Data diperbarui setiap 30 detik saat tab aktif · pembaruan terakhir <span data-trial-updated>{{ now()->format('H:i:s') }}</span>.</p>
@@ -112,7 +113,7 @@
                             <td class="min-w-64 px-5 py-4">
                                 @if ($canGrade)
                                     @php($gradeUrl = $attempt?->status === 'submitted' && in_array($attempt->grading_status?->value, ['pending', 'graded'], true)
-                                        ? route('tryouts.attempts.grade.edit', [$trialExam, $attempt]) : null)
+                                        ? route('tryouts.attempts.grade.edit', [$trialExam, $attempt, ...$returnFilters]) : null)
                                     <a data-trial-grade @if ($gradeUrl) href="{{ $gradeUrl }}" @else hidden @endif
                                         class="mb-2 inline-flex rounded-lg border border-cyan-400/30 px-3 py-2 text-xs font-semibold text-cyan-300">Koreksi Jawaban</a>
                                 @endif
@@ -153,6 +154,7 @@
                 const rows = [...document.querySelectorAll('[data-trial-student]')];
                 const url = new URL(@json($progressUrl), window.location.origin);
                 if (!rows.length) url.searchParams.set('summary_only', '1');
+                const returnFilters = @json($returnFilters);
                 const labels = {not_started: 'Belum mengerjakan', in_progress: 'Mengerjakan', locked: 'Terkunci', submitted: 'Selesai'};
                 const styles = {
                     not_started: 'bg-slate-400/10 text-slate-300',
@@ -186,7 +188,13 @@
                             const grade = row.querySelector('[data-trial-grade]');
                             if (grade) {
                                 grade.hidden = !participant.grade_url;
-                                if (participant.grade_url) grade.href = participant.grade_url;
+                                if (participant.grade_url) {
+                                    const gradeUrl = new URL(participant.grade_url, window.location.origin);
+                                    for (const [key, value] of Object.entries(returnFilters)) {
+                                        if (value !== null) gradeUrl.searchParams.set(key, value);
+                                    }
+                                    grade.href = gradeUrl.href;
+                                }
                             }
                             const resets = row.querySelector('[data-reset-used]');
                             if (resets) resets.textContent = 'Pemulihan terpakai ' + participant.reset_used + '/' + @json(\App\Services\Exams\ExamResetAllowance::LIMIT) + ' · jatah bersama seluruh petugas';

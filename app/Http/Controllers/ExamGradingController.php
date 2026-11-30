@@ -12,6 +12,7 @@ use App\Models\ExamAttempt;
 use App\Models\SchoolClass;
 use App\Services\Exams\ExamGradingService;
 use App\Services\Exams\ExamScoreCalculator;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -88,12 +89,7 @@ class ExamGradingController extends Controller
             'attempt' => $attempt,
             'questions' => $questions->filter(fn ($question) => $question->question_type->requiresManualGrading()),
             'answers' => $answers,
-            'componentScores' => $calculator->componentScores(
-                $questions,
-                $answers,
-                $attempt->manual_score === null ? null : (float) $attempt->manual_score,
-                $attempt->score === null ? null : (float) $attempt->score,
-            ),
+            'componentScores' => $this->componentScores($attempt, $calculator),
         ]);
     }
 
@@ -101,7 +97,8 @@ class ExamGradingController extends Controller
         Request $request,
         ExamAttempt $attempt,
         ExamGradingService $grading,
-    ): RedirectResponse {
+        ExamScoreCalculator $calculator,
+    ): RedirectResponse|JsonResponse {
         $this->authorizeGrader($request, $attempt);
         $validated = $request->validate([
             'scores' => ['nullable', 'array'],
@@ -115,9 +112,29 @@ class ExamGradingController extends Controller
             isset($validated['manual_score']) ? (float) $validated['manual_score'] : null,
         );
 
-        return redirect()->route('grading.index')->with('status', $graded->score === null
+        $message = $graded->score === null
             ? 'Koreksi disimpan. Nilai akhir dihitung setelah seluruh bagian yang dinilai guru lengkap.'
-            : 'Koreksi disimpan dan nilai akhir tersedia di Hasil Ujian.');
+            : 'Koreksi disimpan dan nilai akhir tersedia di Hasil Ujian.';
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'message' => $message,
+                'score' => $graded->score,
+                'components' => $this->componentScores($graded, $calculator),
+            ]);
+        }
+
+        return redirect()->route('grading.index')->with('status', $message);
+    }
+
+    private function componentScores(ExamAttempt $attempt, ExamScoreCalculator $calculator): array
+    {
+        return $calculator->componentScores(
+            $attempt->assignment->assessmentSubject->questions,
+            $attempt->answers->keyBy('exam_question_id'),
+            $attempt->manual_score === null ? null : (float) $attempt->manual_score,
+            $attempt->score === null ? null : (float) $attempt->score,
+        );
     }
 
     private function authorizeGrader(Request $request, ExamAttempt $attempt): void

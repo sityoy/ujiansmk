@@ -121,11 +121,22 @@ class TrialExamController extends Controller
         TrialExam $trialExam,
         TrialAttempt $trialAttempt,
         TrialExamAttemptService $attempts,
-    ): RedirectResponse {
+    ): RedirectResponse|JsonResponse {
         $this->authorizeGrading($request, $trialExam, $trialAttempt);
         $attempts->gradeWrittenAnswers($trialExam, $trialAttempt, $request->input('scores'));
+        $message = 'Nilai jawaban berhasil disimpan.';
 
-        return redirect()->route('tryouts.participants', $trialExam)->with('status', 'Nilai jawaban berhasil disimpan.');
+        if ($request->expectsJson()) {
+            $trialAttempt->refresh();
+
+            return response()->json([
+                'message' => $message,
+                'score' => $trialAttempt->score,
+                'grading_status' => $trialAttempt->grading_status->label(),
+            ]);
+        }
+
+        return redirect()->route('tryouts.participants', $trialExam)->with('status', $message);
     }
 
     public function progress(Request $request, TrialExam $trialExam): JsonResponse

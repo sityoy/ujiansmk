@@ -15,6 +15,9 @@
             'essay' => 'Nilai Esai',
             \App\Services\Exams\ExamScoreCalculator::COMBINED_WRITTEN => 'Nilai Tertulis Gabungan',
         ];
+        $listUrl = route('grading.index', request()->only(
+            'academic_year_id', 'assessment_period_id', 'type', 'school_class_id', 'grading_status', 'page', 'per_page',
+        )).'#daftar-koreksi';
         $writtenTypes = $questions->pluck('question_type')->unique()->values();
         $directLabel = match ($writtenTypes->count()) {
             0 => 'Nilai Esai langsung',
@@ -22,31 +25,30 @@
             default => 'Nilai Isian Singkat dan Esai gabungan',
         };
     @endphp
-    <a href="{{ route('grading.index') }}" class="text-sm text-violet-300">← Daftar koreksi</a>
+    <a href="{{ $listUrl }}" class="text-sm text-violet-300">← Daftar koreksi</a>
     <section class="mt-5 rounded-3xl border border-violet-400/20 bg-violet-400/[0.045] p-6">
         <p class="text-xs uppercase tracking-wider text-violet-300">{{ $attempt->assignment->assessmentSubject->subject->name }} · {{ $attempt->assignment->assessmentSubject->schoolClass->name }}</p>
         <h2 class="mt-3 text-xl font-semibold text-white">{{ $attempt->assignment->student->full_name }}</h2>
         <p class="mt-2 text-sm text-slate-400">NIS {{ $attempt->assignment->student->student_number }} · Dikumpulkan {{ $attempt->submitted_at?->format('d/m/Y H:i:s') }}</p>
         <div class="mt-5 grid gap-3 sm:grid-cols-3">
             @foreach ($labels as $type => $label)
-                @if (array_key_exists($type, $componentScores))
-                    <div class="rounded-2xl border border-white/10 bg-slate-950/40 p-4">
-                        <p class="text-xs text-slate-400">{{ $label }}</p>
-                        <p class="mt-2 font-semibold text-cyan-300">
-                            {{ $componentScores[$type] === null ? 'Menunggu koreksi' : number_format($componentScores[$type], 2, ',', '.') }}
-                        </p>
-                    </div>
-                @endif
+                <div data-grading-component="{{ $type }}" @if (!array_key_exists($type, $componentScores)) hidden @endif
+                    class="rounded-2xl border border-white/10 bg-slate-950/40 p-4">
+                    <p class="text-xs text-slate-400">{{ $label }}</p>
+                    <p data-grading-score class="mt-2 font-semibold text-cyan-300">
+                        {{ isset($componentScores[$type]) ? number_format($componentScores[$type], 2, ',', '.') : 'Menunggu koreksi' }}
+                    </p>
+                </div>
             @endforeach
             <div class="rounded-2xl border border-emerald-400/20 bg-slate-950/40 p-4">
                 <p class="text-xs text-slate-400">Nilai akhir</p>
-                <p class="mt-2 font-semibold text-emerald-300">{{ $attempt->score === null ? 'Menunggu koreksi' : number_format((float) $attempt->score, 2, ',', '.') }}</p>
+                <p data-grading-total class="mt-2 font-semibold text-emerald-300">{{ $attempt->score === null ? 'Menunggu koreksi' : number_format((float) $attempt->score, 2, ',', '.') }}</p>
             </div>
         </div>
         <p class="mt-4 text-xs leading-5 text-slate-400">Jika ada PG dan jawaban tertulis, nilai akhir adalah rata-rata nilai PG dan nilai tertulis. Nilai tertulis mengikuti bobot soal Isian Singkat dan Esai.</p>
     </section>
 
-    <form method="POST" action="{{ route('grading.update', $attempt) }}" class="mt-6 space-y-4">
+    <form method="POST" action="{{ route('grading.update', $attempt) }}" class="mt-6 space-y-4" data-grading-form>
         @csrf @method('PUT')
         @forelse ($questions as $question)
             @php($answer = $answers->get($question->id))
@@ -78,6 +80,9 @@
         @if ($questions->isNotEmpty())
             <p class="text-xs text-slate-400">Biarkan kolom kosong jika soal belum dinilai. Isi 0 untuk memberi nilai nol.</p>
         @endif
-        <button class="w-full rounded-xl bg-violet-400 px-5 py-4 font-semibold text-slate-950" onclick="return confirm('Simpan koreksi peserta ini?')">Simpan koreksi</button>
+        <button type="submit" class="w-full rounded-xl bg-violet-400 px-5 py-4 font-semibold text-slate-950" onclick="return confirm('Simpan koreksi peserta ini?')">Simpan koreksi</button>
+        <p data-grading-feedback role="status" class="min-h-5 text-sm text-slate-400"></p>
+        <a href="{{ $listUrl }}" class="inline-flex text-sm font-semibold text-violet-300">← Kembali ke daftar koreksi</a>
     </form>
+    <script src="{{ asset('js/grading-form.js') }}" defer></script>
 @endsection
