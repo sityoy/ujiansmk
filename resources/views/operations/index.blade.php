@@ -15,6 +15,9 @@
         $weekdayLinks = Illuminate\Support\Arr::only($filters, ['academic_year_id', 'status', 'activity_refresh']) + $sessionPageOptions;
         $classLinks = Illuminate\Support\Arr::except($filters, ['activity_class_id']) + $activityContext;
         $refreshUrl = route('operations.activity', $filters + $activityContext + ['attempts_page' => $activity->currentPage()]);
+        $activityClassLabel = $selectedClassId
+            ? ($activityClasses->firstWhere('id', $selectedClassId)?->name ?? 'Kelas yang dipilih')
+            : 'Semua Kelas';
     @endphp
 
     @if ($errors->any())
@@ -186,6 +189,26 @@
                         class="rounded-xl border px-4 py-2 text-sm {{ $classId === $selectedClassId ? 'border-cyan-400/40 bg-cyan-400/10 text-cyan-300' : 'border-white/10 text-slate-400' }}">{{ $label }}</a>
                 @endforeach
             </nav>
+            @if (in_array(auth()->user()->role->value, ['super_admin', 'committee', 'principal'], true))
+                @if (session('activity_reset_status'))
+                    <p role="status" class="mt-4 rounded-xl border border-cyan-400/30 p-3 text-sm text-cyan-300">{{ session('activity_reset_status') }}</p>
+                @endif
+                <details class="mt-4 rounded-xl border border-amber-300/30 p-4" @if ($errors->activityReset->any()) open @endif>
+                    <summary class="cursor-pointer text-sm font-semibold text-amber-300">Reset Semua yang Terkunci</summary>
+                    <form method="POST" action="{{ route('operations.activity.reset-locked', $filters) }}"
+                        class="mt-3 space-y-3" onsubmit="return confirm('Reset pelanggaran semua peserta yang terkunci sesuai filter? Peserta yang memenuhi syarat akan melanjutkan ujian yang sama.')">
+                        @csrf
+                        <p class="text-sm text-slate-300">{{ $activityClassLabel }} · {{ $filters['date'] ?? ($weekdays[$selectedWeekday] ?? 'Semua Hari') }}. Reset berlaku di seluruh halaman tabel dalam filter ini.</p>
+                        <p class="text-xs text-slate-400">Pelanggaran kembali ke 0 dan kunci dibuka. Jawaban, waktu, dan riwayat ujian tetap tersimpan. Setiap reset memakai satu jatah pemulihan peserta.</p>
+                        <label for="reset-locked-reason" class="block text-sm text-slate-300">Alasan reset
+                            <textarea id="reset-locked-reason" name="reason" required minlength="5" maxlength="1000" rows="2"
+                                class="mt-1 w-full rounded-lg border border-white/10 bg-slate-950 p-2 text-sm text-white">{{ old('reason') }}</textarea>
+                        </label>
+                        @error('reason', 'activityReset')<p class="text-sm text-rose-200">{{ $message }}</p>@enderror
+                        <button type="submit" class="rounded-xl bg-amber-400 px-4 py-2 text-sm font-semibold text-slate-950">Reset pelanggaran dan buka kunci</button>
+                    </form>
+                </details>
+            @endif
         </div>
         <div data-activity-content>@include('operations.activity-table')</div>
     </section>

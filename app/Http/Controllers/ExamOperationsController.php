@@ -18,11 +18,13 @@ use App\Services\Exams\ExamSecurityService;
 use App\Services\Exams\ExamSessionService;
 use App\Support\TablePagination;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class ExamOperationsController extends Controller
@@ -320,6 +322,42 @@ class ExamOperationsController extends Controller
         $security->resetViolations($attempt, $request->user(), $validated['reason']);
 
         return back()->with('status', 'Hitungan pelanggaran direset ke 0. Jawaban, waktu, dan riwayat pengawasan tetap dipertahankan.');
+    }
+
+    public function resetLockedViolations(Request $request, ExamSecurityService $security): RedirectResponse
+    {
+        $filters = $this->indexFilters($request);
+        $validated = $request->validateWithBag('activityReset', ['reason' => ['required', 'string', 'min:5', 'max:1000']]);
+        $sessions = $this->indexSessions($request, $filters)
+            ->where('status', '!=', SessionStatus::Closed)
+            ->where('ends_at', '>', now());
+
+        $locked = ExamAttempt::query()
+            ->where('status', AttemptStatus::InProgress)
+            ->where('security_enabled', true)
+            ->whereNotNull('security_locked_at')
+            ->whereHas('assignment', fn (Builder $query) => $query->visibleInRoster()
+                ->whereIn('exam_session_id', $sessions->select('id'))
+                ->when($filters['activity_class_id'] ?? null, fn (Builder $query, $classId) => $query
+                    ->whereHas('assessmentSubject', fn (Builder $subject) => $subject->where('school_class_id', $classId))))
+            ->orderBy('id')
+            ->get(['id', 'exam_assignment_id', 'security_lock_version']);
+
+        $reset = 0;
+        foreach ($locked as $attempt) {
+            try {
+                $security->resetViolations($attempt, $request->user(), $validated['reason'], $attempt->security_lock_version);
+                $reset++;
+            } catch (ValidationException|ModelNotFoundException) {
+                // Batas pemulihan, waktu, atau status kunci dapat berubah selama pemrosesan.
+            }
+        }
+
+        $message = $locked->isEmpty()
+            ? 'Tidak ada peserta terkunci pada sesi berjalan sesuai filter.'
+            : $reset.' peserta berhasil direset. '.($locked->count() - $reset).' dilewati karena status berubah, waktu habis, atau batas pemulihan tercapai.';
+
+        return redirect()->to(route('operations.index', $filters).'#aktivitas-pengerjaan')->with('activity_reset_status', $message);
     }
 
     public function resetAttempt(

@@ -109,9 +109,9 @@ class ExamSecurityService
         });
     }
 
-    public function resetViolations(ExamAttempt $attempt, User $reviewer, string $reason): void
+    public function resetViolations(ExamAttempt $attempt, User $reviewer, string $reason, ?int $lockVersion = null): void
     {
-        DB::transaction(function () use ($attempt, $reviewer, $reason): void {
+        DB::transaction(function () use ($attempt, $reviewer, $reason, $lockVersion): void {
             $assignment = ExamAssignment::query()->lockForUpdate()->findOrFail($attempt->exam_assignment_id);
             $attempt = ExamAttempt::query()->lockForUpdate()->findOrFail($attempt->id);
             if ($attempt->status !== AttemptStatus::InProgress) {
@@ -122,6 +122,11 @@ class ExamSecurityService
             if (! $attempt->security_enabled) {
                 throw ValidationException::withMessages([
                     'security' => 'Penguncian keamanan tidak aktif pada ujian ini.',
+                ]);
+            }
+            if ($lockVersion !== null && (! $attempt->security_locked_at || $attempt->security_lock_version !== $lockVersion)) {
+                throw ValidationException::withMessages([
+                    'security' => 'Status kunci peserta sudah berubah.',
                 ]);
             }
             if (app(ExamAttemptService::class)->isExpired($attempt)) {
