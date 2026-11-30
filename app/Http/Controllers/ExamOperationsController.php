@@ -338,6 +338,7 @@ class ExamOperationsController extends Controller
     private function classRecap(Builder $sessions): Collection
     {
         $roster = $this->monitorRoster($sessions)->select('id', 'exam_session_id', 'status');
+        $terminatedAlias = $sessions->getQuery()->getGrammar()->wrap('terminated');
 
         return (clone $sessions)->toBase()
             ->join('assessment_subjects as recap_subject', 'recap_subject.id', '=', 'exam_sessions.assessment_subject_id')
@@ -352,7 +353,7 @@ class ExamOperationsController extends Controller
             ->selectRaw('COUNT(CASE WHEN recap_attempt.status = ? AND recap_attempt.security_locked_at IS NOT NULL THEN 1 END) as locked', [AttemptStatus::InProgress->value])
             ->selectRaw('COUNT(CASE WHEN COALESCE(recap_attempt.status, recap_roster.status) IN (?, ?) THEN 1 END) as submitted', [AttemptStatus::Submitted->value, AssignmentStatus::Completed->value])
             ->selectRaw('COUNT(CASE WHEN COALESCE(recap_attempt.status, recap_roster.status) = ? THEN 1 END) as absent', [AssignmentStatus::Absent->value])
-            ->selectRaw('COUNT(CASE WHEN recap_attempt.status = ? THEN 1 END) as terminated', [AttemptStatus::Terminated->value])
+            ->selectRaw('COUNT(CASE WHEN recap_attempt.status = ? THEN 1 END) as '.$terminatedAlias, [AttemptStatus::Terminated->value])
             ->selectRaw('COUNT(CASE WHEN COALESCE(recap_attempt.status, recap_roster.status) = ? THEN 1 END) as cancelled', [AssignmentStatus::Cancelled->value])
             ->get()
             ->sortBy('name', SORT_NATURAL)
