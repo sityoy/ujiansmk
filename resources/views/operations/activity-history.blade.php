@@ -7,6 +7,7 @@
 @section('content')
     @php
         $attempt = $assignment->attempt;
+        $resetLimit = \App\Services\Exams\ExamResetAllowance::LIMIT;
         $session = $assignment->examSession;
         $subject = $assignment->assessmentSubject;
         $statuses = [
@@ -28,13 +29,20 @@
             <div><dt class="text-slate-400">Dikumpulkan</dt><dd>{{ $attempt?->submitted_at?->format('d/m/Y H:i:s') ?? '—' }}</dd></div>
             <div><dt class="text-slate-400">Simpan terakhir</dt><dd>{{ $attempt?->last_seen_at?->format('d/m/Y H:i:s') ?? '—' }}</dd></div>
             <div><dt class="text-slate-400">Nilai percobaan aktif</dt><dd>{{ $attempt?->score ?? '—' }}</dd></div>
-            <div><dt class="text-slate-400">Pemulihan terpakai</dt><dd>{{ $assignment->security_reset_count }}/{{ \App\Services\Exams\ExamResetAllowance::LIMIT }}</dd></div>
+            <div><dt class="text-slate-400">Sisa jatah reset</dt><dd>{{ max(0, $resetLimit - $assignment->security_reset_count) }}/{{ $resetLimit }}</dd></div>
         </dl>
         <a href="{{ route('operations.sessions.show', $session) }}" class="mt-4 inline-flex text-sm font-semibold text-cyan-300">Buka detail sesi</a>
     </section>
 
     @if ($errors->any())
         <p class="mt-5 rounded-xl border border-rose-400/30 p-4 text-sm text-rose-200" role="alert">{{ $errors->first() }}</p>
+    @endif
+
+    @if ($canResetViolations)
+        <section id="reset-pelanggaran" class="mt-5 scroll-mt-24 rounded-3xl border border-amber-300/30 p-6">
+            <h2 class="text-lg font-semibold text-white">Reset Pelanggaran &amp; Lanjut</h2>
+            @include('operations.reset-violations-form', ['resetAttempt' => $attempt])
+        </section>
     @endif
 
     <section id="reset-ulang" class="mt-5 scroll-mt-24 rounded-3xl border border-white/10 bg-white/[0.035] p-6">
@@ -53,7 +61,7 @@
         @empty
             <p class="mt-3 text-sm text-slate-400">Belum ada catatan reset ulang.</p>
         @endforelse
-        @if ($canReset)
+        @if ($canRestart)
             <form method="POST" action="{{ route('operations.assignments.reset-attempt', $assignment) }}"
                 class="mt-5 space-y-3 border-t border-white/10 pt-5"
                 onsubmit="return confirm('Ulangi ujian peserta ini dari awal? Jawaban dan nilai percobaan ini akan diarsipkan.')">

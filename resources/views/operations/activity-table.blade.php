@@ -1,12 +1,9 @@
 @php
-    $statuses = [
-        'scheduled' => 'Belum mulai', 'started' => 'Mengerjakan', 'in_progress' => 'Mengerjakan',
-        'completed' => 'Dikumpulkan', 'submitted' => 'Dikumpulkan', 'terminated' => 'Dihentikan',
-        'locked' => 'Terkunci', 'absent' => 'Tidak hadir', 'cancelled' => 'Dibatalkan',
-    ];
-    $historyFilters = request()->only('academic_year_id', 'date', 'weekday', 'status',
+    $historyFilters = request()->only('academic_year_id', 'date', 'weekday', 'status', 'session_search', 'activity_q',
         'activity_class_id', 'activity_subject_id', 'activity_refresh', 'attempts_page', 'attempts_per_page');
     $canResetParticipant = in_array(auth()->user()->role->value, ['super_admin', 'committee', 'principal'], true);
+    $resetLimit = \App\Services\Exams\ExamResetAllowance::LIMIT;
+    $violationLimit = \App\Services\Exams\ExamSecurityService::LIMIT;
     $hasHistory = \Illuminate\Support\Facades\Route::has('operations.activity.history');
 @endphp
 <div class="p-5">
@@ -32,19 +29,30 @@
                     <td class="px-5 py-4 font-medium text-white">{{ $participant->participant_name }}</td>
                     <td class="whitespace-nowrap px-5 py-4 text-slate-300">{{ $participant->class_name }}</td>
                     <td class="px-5 py-4 text-slate-400">{{ $participant->subject_name }}</td>
-                    <td class="px-5 py-4 text-slate-300">{{ $statuses[$status] ?? 'Perlu pemeriksaan' }}</td>
+                    <td class="px-5 py-4 text-slate-300">{{ $participantLabels[$status] ?? 'Perlu pemeriksaan' }}</td>
                     <td class="px-5 py-4 text-slate-400">{{ $participant->last_seen_at?->format('d/m/Y H:i:s') ?? '—' }}</td>
                     <td class="px-5 py-4 text-slate-300">{{ $participant->score ?? '—' }}@if ($participant->grading_status === 'pending')<br><span class="text-xs text-amber-300">Menunggu koreksi</span>@endif</td>
                     <td class="px-5 py-4 {{ $participant->violation_count ? 'text-rose-300' : 'text-slate-500' }}">{{ $participant->violation_count ?? 0 }}</td>
                     @if ($hasHistory)
-                        @php($historyUrl = route('operations.activity.history', ['assignment' => $participant->id, ...$historyFilters]))
-                        <td class="whitespace-nowrap px-5 py-4 text-xs">
-                            <a href="{{ $historyUrl }}" class="font-semibold text-cyan-300">Lihat Riwayat</a>
-                            @if ($canResetParticipant && $participant->attempt_status
-                                && $participant->security_reset_count < \App\Services\Exams\ExamResetAllowance::LIMIT
-                                && $participant->session_status !== \App\Enums\SessionStatus::Closed
-                                && now()->lt($participant->session_ends_at))
-                                <a href="{{ $historyUrl }}#reset-ulang" class="ml-3 font-semibold text-rose-300">Reset &amp; Ulang</a>
+                        @php
+                            $historyUrl = route('operations.activity.history', ['assignment' => $participant->id, ...$historyFilters]);
+                            $remainingResets = max(0, $resetLimit - $participant->security_reset_count);
+                            $canRestart = $canResetParticipant && $participant->attempt_status && $remainingResets > 0
+                                && $participant->session_status !== \App\Enums\SessionStatus::Closed && now()->lt($participant->session_ends_at);
+                        @endphp
+                        <td class="px-5 py-4 text-xs">
+                            <div class="flex flex-wrap gap-2">
+                                <a href="{{ $historyUrl }}" class="whitespace-nowrap font-semibold text-cyan-300">Lihat Riwayat</a>
+                                @if ($canRestart && $participant->attempt_status === \App\Enums\AttemptStatus::InProgress
+                                    && $participant->security_enabled && $participant->violation_count >= $violationLimit)
+                                    <a href="{{ $historyUrl }}#reset-pelanggaran" class="whitespace-nowrap font-semibold text-amber-300">Reset Pelanggaran &amp; Lanjut</a>
+                                @endif
+                                @if ($canRestart)
+                                    <a href="{{ $historyUrl }}#reset-ulang" class="whitespace-nowrap font-semibold text-rose-300">Reset &amp; Ulang</a>
+                                @endif
+                            </div>
+                            @if ($canResetParticipant)
+                                <p class="mt-2 text-slate-400">Sisa jatah reset {{ $remainingResets }}/{{ $resetLimit }}</p>
                             @endif
                         </td>
                     @endif

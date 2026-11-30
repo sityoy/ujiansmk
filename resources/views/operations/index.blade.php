@@ -6,14 +6,13 @@
 
 @section('content')
     @php
-        $statusLabels = ['draft' => 'Draf', 'published' => 'Terbit', 'active' => 'Aktif', 'closed' => 'Ditutup'];
         $selectedWeekday = (int) ($filters['weekday'] ?? 0);
         $selectedClassId = (int) ($filters['activity_class_id'] ?? 0);
         $selectedSubjectId = (int) ($filters['activity_subject_id'] ?? 0);
         $refreshSeconds = (int) ($filters['activity_refresh'] ?? 30);
         $sessionPageOptions = request()->only('sessions_per_page', 'attempts_per_page', 'trials_per_page');
         $activityContext = request()->only('sessions_page', 'trials_page') + $sessionPageOptions;
-        $weekdayLinks = Illuminate\Support\Arr::only($filters, ['academic_year_id', 'status', 'activity_refresh']) + $sessionPageOptions;
+        $weekdayLinks = Illuminate\Support\Arr::only($filters, ['academic_year_id', 'status', 'session_search', 'activity_refresh']) + $sessionPageOptions;
         $classLinks = Illuminate\Support\Arr::except($filters, ['activity_class_id']) + $activityContext;
         $refreshUrl = route('operations.activity', $filters + $activityContext + ['attempts_page' => $activity->currentPage()]);
         $activityClassLabel = $selectedClassId
@@ -30,6 +29,7 @@
 
     <form method="GET" class="mb-6 grid gap-3 rounded-2xl border border-white/10 bg-white/[0.035] p-4 md:grid-cols-4">
         @if ($refreshSeconds === 60)<input type="hidden" name="activity_refresh" value="60">@endif
+        @if (isset($filters['session_search']))<input type="hidden" name="session_search" value="{{ $filters['session_search'] }}">@endif
         @if ($selectedWeekday)<input type="hidden" name="weekday" value="{{ $selectedWeekday }}">@endif
         <label class="text-xs text-slate-400">Tahun ajaran
             <select name="academic_year_id" class="mt-2 w-full rounded-lg border border-white/10 bg-slate-950 px-3 py-2.5 text-sm">
@@ -43,7 +43,7 @@
         <label class="text-xs text-slate-400">Status sesi
             <select name="status" class="mt-2 w-full rounded-lg border border-white/10 bg-slate-950 px-3 py-2.5 text-sm">
                 <option value="">Semua status</option>
-                @foreach ($sessionStatuses as $status)<option value="{{ $status->value }}" @selected(($filters['status'] ?? '') === $status->value)>{{ $statusLabels[$status->value] }}</option>@endforeach
+                @foreach ($sessionStatuses as $value => $label)<option value="{{ $value }}" @selected(($filters['status'] ?? '') === $value)>{{ $label }}</option>@endforeach
             </select>
         </label>
         <div class="flex items-end gap-3"><button class="rounded-lg bg-cyan-400 px-4 py-2.5 text-sm font-semibold text-slate-950">Terapkan</button><a href="{{ route('operations.index') }}" class="py-2.5 text-sm text-slate-400">Reset</a></div>
@@ -80,6 +80,17 @@
             <h2 class="mt-2 text-xl font-semibold text-white">Kontrol status sesi ujian</h2>
             <p class="mt-2 text-sm text-slate-500">Penutupan mengumpulkan jawaban dan menandai peserta yang belum mulai sebagai tidak hadir ujian jika waktu mulai sudah tercapai. Sesi tidak dapat dibuka ulang.</p>
         </div>
+        <form method="GET" action="{{ route('operations.index') }}#sesi-ujian" class="mb-5 flex flex-wrap items-end gap-2">
+            @include('pagination.query-inputs', ['values' => Illuminate\Support\Arr::except($filters, ['session_search', 'activity_class_id', 'activity_subject_id', 'activity_q']) + $sessionPageOptions, 'prefix' => null])
+            <label class="w-full text-xs text-slate-400 sm:w-56">Cari mata pelajaran
+                <input type="search" name="session_search" value="{{ $filters['session_search'] ?? '' }}" maxlength="255"
+                    placeholder="Nama atau kode mapel" class="mt-1 w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-sm text-slate-200">
+            </label>
+            <button class="rounded-xl bg-cyan-400 px-3 py-2 text-sm font-semibold text-slate-950">Cari Mapel</button>
+            @if (isset($filters['session_search']))
+                <a href="{{ route('operations.index', Illuminate\Support\Arr::except($filters, ['session_search']) + $sessionPageOptions) }}#sesi-ujian" class="px-3 py-2 text-sm text-slate-400">Hapus pencarian mapel</a>
+            @endif
+        </form>
         <nav aria-label="Pilih hari sesi" class="mb-5 flex flex-wrap gap-2">
             @foreach ([0 => 'Semua Hari'] + $weekdays as $day => $label)
                 <a href="{{ route('operations.index', $weekdayLinks + ($day ? ['weekday' => $day] : [])) }}#sesi-ujian"
@@ -101,12 +112,12 @@
                         <form method="POST" action="{{ route('operations.sessions.status', $session) }}" class="flex items-center gap-2" onsubmit="return this.elements.status.value !== 'closed' || confirm('Tutup jadwal semua rombel yang tercantum? Jawaban dikumpulkan dan sesi tidak dapat dibuka ulang.')">
                             @csrf @method('PATCH')
                             <select name="status" @disabled($session->status->value === 'closed') class="rounded-lg border border-white/10 bg-slate-950 px-2 py-2 text-xs">
-                                @foreach ($sessionStatuses as $status)<option value="{{ $status->value }}" @selected($session->status === $status)>{{ $statusLabels[$status->value] }}</option>@endforeach
+                                @foreach ($sessionStatuses as $value => $label)<option value="{{ $value }}" @selected($session->status->value === $value)>{{ $label }}</option>@endforeach
                             </select>
                             <button @disabled($session->status->value === 'closed') class="text-xs font-medium text-cyan-300 disabled:opacity-40">Simpan semua rombel</button>
                         </form>
                         @else
-                            <span class="rounded-full border border-white/10 px-3 py-1 text-xs text-slate-300">{{ $statusLabels[$session->status->value] }}</span>
+                            <span class="rounded-full border border-white/10 px-3 py-1 text-xs text-slate-300">{{ $sessionStatuses[$session->status->value] }}</span>
                         @endif
                     </div>
                     <div class="mt-4 flex flex-wrap gap-2">
@@ -168,6 +179,56 @@
         <div class="mt-5">{{ $trialExams->links() }}</div>
     </section>
 
+    @if (in_array(auth()->user()->role->value, ['super_admin', 'committee', 'principal'], true))
+        <section id="tautan-pemantauan" class="mt-6 scroll-mt-24 rounded-3xl border border-white/10 bg-white/[0.035] p-5">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                    <h2 class="text-lg font-semibold text-white">Tautan pemantauan peserta</h2>
+                    <p class="mt-1 text-sm text-slate-400">Bagikan status pengerjaan ujian tanpa nilai. Tautan dapat dibuka tanpa login selama tujuh hari.</p>
+                </div>
+                <form method="POST" action="{{ route('operations.participant-monitor-links.store') }}" class="flex flex-wrap items-end gap-2">
+                    @csrf
+                    <label class="text-xs text-slate-400">Tahun ajaran
+                        <select name="academic_year_id" class="mt-1 block rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-sm text-slate-200">
+                            <option value="">Tahun ajaran aktif</option>
+                            @foreach ($academicYears as $year)
+                                <option value="{{ $year->id }}" @selected((int) ($filters['academic_year_id'] ?? 0) === $year->id)>{{ $year->name }}</option>
+                            @endforeach
+                        </select>
+                    </label>
+                    <button type="submit" class="rounded-xl bg-cyan-400 px-3 py-2 text-sm font-semibold text-slate-950">Buat Tautan</button>
+                </form>
+            </div>
+            @if ($monitorLink = session('participantMonitorLink'))
+                <div class="mt-4 space-y-2 rounded-xl border border-cyan-400/30 p-4">
+                    <label for="participant-monitor-link" class="block text-sm text-slate-300">Tautan {{ $monitorLink['year'] }} · Berlaku sampai {{ $monitorLink['expires'] }}</label>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <input id="participant-monitor-link" type="url" readonly value="{{ $monitorLink['url'] }}" onclick="this.select()"
+                            class="w-full min-w-0 flex-1 rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-sm text-slate-200">
+                        <button id="copy-participant-monitor-link" type="button" class="rounded-xl border border-cyan-400/30 px-3 py-2 text-sm font-semibold text-cyan-200">Salin Tautan</button>
+                        <a href="{{ $monitorLink['url'] }}" target="_blank" rel="noopener noreferrer"
+                            class="rounded-xl border border-cyan-400/30 px-3 py-2 text-sm font-semibold text-cyan-200">Buka Pemantauan</a>
+                    </div>
+                    <p id="participant-monitor-copy-status" role="status" class="text-xs text-slate-400"></p>
+                </div>
+                <script>
+                    document.getElementById('copy-participant-monitor-link').addEventListener('click', async () => {
+                        const input = document.getElementById('participant-monitor-link');
+                        const status = document.getElementById('participant-monitor-copy-status');
+                        try {
+                            await navigator.clipboard.writeText(input.value);
+                            status.textContent = 'Tautan disalin.';
+                        } catch {
+                            input.focus();
+                            input.select();
+                            status.textContent = 'Tautan dipilih. Gunakan menu Salin.';
+                        }
+                    });
+                </script>
+            @endif
+        </section>
+    @endif
+
     <section id="aktivitas-pengerjaan" class="mt-6 scroll-mt-24 overflow-hidden rounded-3xl border border-white/10 bg-white/[0.035]">
         <div class="border-b border-white/10 p-6">
             <div class="flex flex-wrap items-start justify-between gap-4">
@@ -194,7 +255,7 @@
                 @endforeach
             </nav>
             <form method="GET" action="{{ route('operations.index') }}#aktivitas-pengerjaan" class="mt-4 flex flex-wrap items-end gap-2">
-                @include('pagination.query-inputs', ['values' => request()->except('activity_subject_id', 'attempts_page'), 'prefix' => null])
+                @include('pagination.query-inputs', ['values' => Illuminate\Support\Arr::except($filters, ['activity_subject_id', 'activity_q']) + $activityContext, 'prefix' => null])
                 <label class="text-xs text-slate-400">Mata pelajaran
                     <select name="activity_subject_id" class="mt-1 block rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-sm text-slate-200">
                         <option value="">Semua Mapel</option>
@@ -203,7 +264,16 @@
                         @endforeach
                     </select>
                 </label>
-                <button class="rounded-xl bg-cyan-400 px-3 py-2 text-sm font-semibold text-slate-950">Tampilkan Mapel</button>
+                <label class="w-full text-xs text-slate-400 sm:w-56">Cari peserta
+                    <input type="search" name="activity_q" value="{{ $filters['activity_q'] ?? '' }}" maxlength="100"
+                        placeholder="Nama, NIS, atau NISN" class="mt-1 w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-sm text-slate-200">
+                </label>
+                <button class="rounded-xl bg-cyan-400 px-3 py-2 text-sm font-semibold text-slate-950">Tampilkan</button>
+                @if (isset($filters['activity_q']))
+                    <a href="{{ route('operations.index', Illuminate\Support\Arr::except($filters, ['activity_q']) + $activityContext) }}#aktivitas-pengerjaan" class="px-3 py-2 text-sm text-slate-400">Hapus pencarian peserta</a>
+                @endif
+                <a href="{{ route('operations.activity.recap', $filters + request()->only('attempts_page', 'attempts_per_page')) }}"
+                    class="rounded-xl border border-cyan-400/30 px-3 py-2 text-sm font-semibold text-cyan-200">Unduh Rekap PDF / Gambar</a>
             </form>
             @if (\Illuminate\Support\Facades\Route::has('operations.activity.reset-locked')
                 && in_array(auth()->user()->role->value, ['super_admin', 'committee', 'principal'], true))
@@ -215,8 +285,8 @@
                     <form method="POST" action="{{ route('operations.activity.reset-locked', $filters) }}"
                         class="mt-3 space-y-3" onsubmit="return confirm('Reset pelanggaran semua peserta yang terkunci sesuai filter? Peserta yang memenuhi syarat akan melanjutkan ujian yang sama.')">
                         @csrf
-                        <p class="text-sm text-slate-300">{{ $activityClassLabel }} · {{ $activitySubjectLabel }} · {{ $filters['date'] ?? ($weekdays[$selectedWeekday] ?? 'Semua Hari') }}. Reset berlaku di seluruh halaman tabel dalam filter ini.</p>
-                        <p class="text-xs text-slate-400">Pelanggaran kembali ke 0 dan kunci dibuka. Jawaban, waktu, dan riwayat ujian tetap tersimpan. Setiap reset memakai satu jatah pemulihan peserta.</p>
+                        <p class="text-sm text-slate-300">{{ $activityClassLabel }} · {{ $activitySubjectLabel }} · {{ $filters['date'] ?? ($weekdays[$selectedWeekday] ?? 'Semua Hari') }}@isset($filters['session_search']) · Mapel “{{ $filters['session_search'] }}”@endisset @isset($filters['activity_q']) · Peserta “{{ $filters['activity_q'] }}”@endisset. Reset berlaku di seluruh halaman tabel dalam filter ini.</p>
+                        <p class="text-xs text-slate-400">Berlaku untuk peserta terkunci yang sudah mencapai dua pelanggaran. Hitungan kembali ke 0 dan peserta melanjutkan dengan jawaban, batas waktu, dan riwayat yang sudah tercatat. Setiap reset memakai satu jatah per peserta.</p>
                         <label for="reset-locked-reason" class="block text-sm text-slate-300">Alasan reset
                             <textarea id="reset-locked-reason" name="reason" required minlength="5" maxlength="1000" rows="2"
                                 class="mt-1 w-full rounded-lg border border-white/10 bg-slate-950 p-2 text-sm text-white">{{ old('reason') }}</textarea>

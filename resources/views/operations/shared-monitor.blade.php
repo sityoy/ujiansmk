@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="id">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Pemantauan Peserta · {{ $school?->name ?? config('app.name') }}</title>
+    <style>
+        * { box-sizing: border-box; }
+        body { margin: 0; background: #eef3f8; color: #17283d; font: 15px/1.5 system-ui, sans-serif; }
+        main { width: min(1120px, calc(100% - 24px)); margin: clamp(14px, 4vw, 48px) auto; }
+        header { border-radius: 18px; background: #102743; color: #fff; padding: clamp(20px, 4vw, 34px); }
+        .brand { display: flex; align-items: center; gap: 14px; }
+        .brand-logo { flex: none; width: 44px; height: 44px; padding: 3px; border-radius: 10px; background: #fff; }
+        .brand-name { display: block; color: #c2e7f2; font-size: .9rem; }
+        h1 { margin: 2px 0 4px; font-size: clamp(1.45rem, 4vw, 2.15rem); line-height: 1.2; }
+        header p { color: #dce9f7; margin: 0; font-size: .9rem; }
+        .panel { margin-top: 16px; background: #fff; border: 1px solid #d0dce9; border-radius: 16px; }
+        .filters, .summary, .pagination { padding: clamp(14px, 3vw, 22px); }
+        .fields { display: grid; grid-template-columns: 1.4fr 1.2fr 1fr 1fr; gap: 12px; }
+        label { display: grid; min-width: 0; gap: 5px; font-size: .88rem; font-weight: 650; }
+        input, select, .button { min-width: 0; border: 1px solid #aabed1; border-radius: 9px; background: #fff; color: #17283d; font: inherit; padding: 9px 11px; }
+        input, select { width: 100%; }
+        .actions, .summary, .pagination { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
+        .actions { margin-top: 14px; }
+        .button { display: inline-flex; min-height: 40px; align-items: center; text-decoration: none; cursor: pointer; font-size: .88rem; font-weight: 650; }
+        .primary { color: #fff; background: #075985; border-color: #075985; }
+        :focus-visible { outline: 3px solid #0284c7; outline-offset: 2px; }
+        .summary { justify-content: space-between; padding-bottom: 14px; }
+        .summary h2 { margin: 0; font-size: 1.15rem; }
+        .summary p, .pagination { color: #48627a; font-size: .86rem; }
+        .summary p { margin: 3px 0 0; }
+        .table-scroll { overflow-x: auto; }
+        table { width: 100%; border-collapse: collapse; text-align: left; }
+        th, td { padding: 11px 14px; vertical-align: top; overflow-wrap: anywhere; }
+        th { background: #eaf0f7; font-size: .85rem; }
+        td { border-top: 1px solid #e2eaf1; }
+        tbody tr:nth-child(even) { background: #f8fafc; }
+        .name { font-weight: 650; }
+        .date { min-width: 128px; font-variant-numeric: tabular-nums; }
+        .status { display: inline-block; padding: 4px 8px; border-radius: 7px; font-size: .8rem; font-weight: 650; background: #edf2f7; color: #344a60; }
+        .status.working { background: #fff0c2; color: #784700; }
+        .status.submitted { background: #ddf4e9; color: #14603f; }
+        .empty { text-align: center; padding: 24px; }
+        .pagination { justify-content: space-between; }
+        .pagination > div { display: flex; gap: 8px; flex-wrap: wrap; }
+        @media (max-width: 800px) {
+            .fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            table { min-width: 610px; }
+        }
+        @media (max-width: 420px) {
+            .fields { grid-template-columns: 1fr; }
+        }
+    </style>
+</head>
+<body>
+    @php
+        $statusLabels = [
+            'scheduled' => ['Belum mulai', ''],
+            'started' => ['Mengerjakan', 'working'],
+            'in_progress' => ['Mengerjakan', 'working'],
+            'submitted' => ['Dikumpulkan', 'submitted'],
+            'completed' => ['Dikumpulkan', 'submitted'],
+            'terminated' => ['Ujian berakhir', ''],
+            'absent' => ['Tidak hadir', ''],
+            'cancelled' => ['Dibatalkan', ''],
+        ];
+    @endphp
+    <main>
+        <header>
+            <div class="brand">
+                <x-school-logo :school="$school" class="brand-logo" width="44" height="44" />
+                <div>
+                    <span class="brand-name">{{ $school?->name ?? config('app.name') }}</span>
+                    <h1>Pemantauan Peserta</h1>
+                    <p>Tahun ajaran {{ $year->name }} · Status pengerjaan ujian</p>
+                </div>
+            </div>
+        </header>
+
+        <form action="{{ $path }}" method="GET" class="panel filters" aria-label="Filter peserta">
+            @include('pagination.query-inputs', ['values' => $link, 'prefix' => null])
+            <div class="fields">
+                <label>Nama peserta
+                    <input type="search" name="q" value="{{ $filters['q'] ?? '' }}" maxlength="100" placeholder="Cari nama peserta" autocomplete="off">
+                </label>
+                <label>Mata pelajaran
+                    <select name="subject_id">
+                        <option value="">Semua mapel</option>
+                        @foreach ($subjects as $id => $name)
+                            <option value="{{ $id }}" @selected((int) ($filters['subject_id'] ?? 0) === $id)>{{ $name }}</option>
+                        @endforeach
+                    </select>
+                </label>
+                <label>Kelas
+                    <select name="class_id">
+                        <option value="">Semua kelas</option>
+                        @foreach ($classes as $id => $name)
+                            <option value="{{ $id }}" @selected((int) ($filters['class_id'] ?? 0) === $id)>{{ $name }}</option>
+                        @endforeach
+                    </select>
+                </label>
+                <label>Tanggal ujian
+                    <input type="date" name="date" value="{{ $filters['date'] ?? '' }}">
+                </label>
+            </div>
+            <div class="actions">
+                <button type="submit" class="button primary">Cari Peserta</button>
+                <a class="button" href="{{ route('participant-monitor.show', ['academicYear' => $year, ...$link]) }}">Reset filter</a>
+            </div>
+        </form>
+
+        <section class="panel" aria-labelledby="participant-list">
+            <div class="summary">
+                <div>
+                    <h2 id="participant-list">Daftar peserta</h2>
+                    <p>{{ number_format($participants->total(), 0, ',', '.') }} data sesi peserta · Data dimuat pukul {{ $refreshedAt }} WIB</p>
+                </div>
+                <a class="button" href="{{ $participants->url($participants->currentPage()) }}">Muat ulang</a>
+            </div>
+            <div class="table-scroll" role="region" aria-label="Tabel status pengerjaan" tabindex="0">
+                <table>
+                    <thead>
+                        <tr><th scope="col">Peserta</th><th scope="col">Kelas</th><th scope="col">Mata pelajaran</th><th scope="col">Jadwal (WIB)</th><th scope="col">Status</th></tr>
+                    </thead>
+                    <tbody>
+                        @forelse ($participants as $participant)
+                            @php
+                                $status = $participant->attempt_status ?? $participant->assignment_status;
+                                [$label, $tone] = $statusLabels[$status] ?? ['Belum tercatat', ''];
+                                $schedule = \Illuminate\Support\Carbon::parse($participant->starts_at)
+                                    ->timezone(\App\Support\ExamSchedule::TIMEZONE)->format('d/m/Y H:i');
+                            @endphp
+                            <tr>
+                                <td class="name">{{ $participant->participant_name }}</td>
+                                <td>{{ $participant->class_name }}</td>
+                                <td>{{ $participant->subject_name }}</td>
+                                <td class="date">{{ $schedule }}</td>
+                                <td><span class="status {{ $tone }}">{{ $label }}</span></td>
+                            </tr>
+                        @empty
+                            <tr><td colspan="5" class="empty">Tidak ada peserta sesuai filter.</td></tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            </div>
+            @if ($participants->hasPages())
+                <nav class="pagination" aria-label="Halaman peserta">
+                    <span>Halaman {{ $participants->currentPage() }} dari {{ $participants->lastPage() }}</span>
+                    <div>
+                        @if ($participants->previousPageUrl())
+                            <a class="button" href="{{ $participants->previousPageUrl() }}" rel="prev">Sebelumnya</a>
+                        @endif
+                        @if ($participants->nextPageUrl())
+                            <a class="button" href="{{ $participants->nextPageUrl() }}" rel="next">Berikutnya</a>
+                        @endif
+                    </div>
+                </nav>
+            @endif
+        </section>
+    </main>
+</body>
+</html>

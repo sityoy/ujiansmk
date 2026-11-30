@@ -11,6 +11,7 @@ use App\Http\Controllers\ExamFlyerController;
 use App\Http\Controllers\ExamGradingController;
 use App\Http\Controllers\QuestionBankController;
 use App\Http\Controllers\ParticipantCardController;
+use App\Http\Controllers\ParticipantMonitorLinkController;
 use App\Http\Controllers\Reports\MidtermReportController;
 use App\Http\Controllers\Reports\ExamResultController;
 use App\Http\Controllers\Reports\MidtermReportEntryController;
@@ -28,7 +29,11 @@ use App\Http\Controllers\SubjectSpreadsheetController;
 use App\Http\Controllers\UserManagementController;
 use App\Http\Controllers\UserCredentialPrintController;
 use App\Http\Controllers\UserSpreadsheetController;
+use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
+use Illuminate\Routing\Middleware\ValidateSignature;
+use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Route;
+use Illuminate\View\Middleware\ShareErrorsFromSession;
 
 Route::get('/health', fn () => response()->json([
     'status' => 'ok',
@@ -38,6 +43,11 @@ Route::get('/health', fn () => response()->json([
 
 Route::redirect('/', '/login');
 Route::get('/school/logo', [SchoolProfileController::class, 'logo'])->name('school.logo');
+
+Route::get('/pemantauan-peserta/{academicYear}', [ParticipantMonitorLinkController::class, 'show'])
+    ->withoutMiddleware([StartSession::class, ShareErrorsFromSession::class, PreventRequestForgery::class])
+    ->middleware([ValidateSignature::absolute(['subject_id', 'class_id', 'q', 'date', 'page']), 'throttle:240,1,shared-participants'])
+    ->name('participant-monitor.show');
 
 Route::prefix('tryout')->name('tryout.')->group(function (): void {
     Route::get('/{trialExam:slug}', [TrialExamPublicController::class, 'entry'])->name('entry');
@@ -339,13 +349,19 @@ Route::middleware(['auth', 'active'])->group(function (): void {
         ->name('operations.')
         ->group(function (): void {
             Route::get('/', [ExamOperationsController::class, 'index'])->name('index');
+            Route::post('/participant-monitor-links', [ParticipantMonitorLinkController::class, 'store'])
+                ->middleware('role:super_admin,committee,principal')->name('participant-monitor-links.store');
             Route::get('/activity', [ExamOperationsController::class, 'activity'])
                 ->middleware('throttle:6,1,monitor-activity')->name('activity');
+            Route::get('/activity/recap', [ExamOperationsController::class, 'activityReport'])
+                ->middleware('throttle:12,1,monitor-recap')->name('activity.recap');
             Route::get('/activity/{assignment}/history', [ExamOperationsController::class, 'activityHistory'])
                 ->name('activity.history');
             Route::post('/activity/reset-locked', [ExamOperationsController::class, 'resetLockedViolations'])
                 ->middleware('role:super_admin,committee,principal')->name('activity.reset-locked');
             Route::get('/sessions/{examSession}', [ExamOperationsController::class, 'show'])->name('sessions.show');
+            Route::get('/sessions/{examSession}/recap', [ExamOperationsController::class, 'sessionReport'])
+                ->middleware('throttle:12,1,monitor-recap')->name('sessions.recap');
             Route::get('/sessions/{examSession}/progress', [ExamOperationsController::class, 'progress'])
                 ->middleware('throttle:6,1')->name('sessions.progress');
             Route::post('/attempts/{attempt}/security-review', [ExamOperationsController::class, 'reviewSecurity'])
