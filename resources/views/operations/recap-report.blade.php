@@ -11,7 +11,6 @@
         .tools { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; border-radius: 12px; }
         .back { color: #075985; font-weight: 700; }
         .tools p { flex: 1 0 100%; margin: 0; color: #475569; }
-        .sheet { font-size: 12px; }
         .brand { display: flex; align-items: center; gap: 14px; border-bottom: 3px solid #155e75; padding: 0 0 10px; }
         .brand-logo { flex: none; width: 46px; height: 46px; }
         .brand-copy, .meta { overflow-wrap: anywhere; }
@@ -21,15 +20,28 @@
         .meta p { margin: 3px 0; }
         .meta .scope { font-weight: 700; font-size: 14px; color: #0f172a; }
         .table-wrap { overflow-x: auto; margin: 12px 0 0; }
-        table { width: 100%; border-collapse: collapse; table-layout: fixed; }
-        th, td { padding: 6px 7px; border: 1px solid #94a3b8; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
-        .report-sheet th.section-title { background: #155e75; color: #fff; font-size: 13px; }
-        .report-sheet tr.total > * { background: #ecfeff; font-weight: 700; }
-        .number { text-align: right; font-variant-numeric: tabular-nums; }
-        .muted { color: #475569; }
-        tr { break-inside: avoid; }
+        .recap-sheet table { width: 100%; border-collapse: collapse; table-layout: fixed; font: inherit; }
+        .recap-sheet th, .recap-sheet td {
+            padding: 8px 10px;
+            border: 1px solid #9aabbc;
+            text-align: left;
+            vertical-align: top;
+            overflow-wrap: anywhere;
+        }
+        .recap-sheet thead { display: table-header-group; }
+        .recap-sheet thead th { color: #172b40; background: #e4ecf5; }
+        .recap-sheet th.section-title { background: #155e75; color: #fff; font-size: 15px; }
+        .recap-sheet tr.total > * { background: #ecfeff; font-weight: 700; }
+        .recap-sheet .number { text-align: center; font-variant-numeric: tabular-nums; }
+        .recap-sheet .sequence { color: #334155; font-weight: 700; background: #edf3f8; }
+        .participant-name { display: block; margin-bottom: 3px; }
+        .muted { color: #334155; }
+        .identifier, .time { display: inline-block; white-space: nowrap; }
+        .identifier + .identifier { margin-left: 5px; }
+        .time-label { display: inline-block; min-width: 49px; }
+        .recap-sheet tr { break-inside: avoid; }
         @media screen {
-            .table-wrap table { min-width: 790px; }
+            .table-wrap table { min-width: 980px; }
             .document-export .table-wrap table { min-width: 0; }
         }
         .document-export .sheet { border: 0; display: flow-root; }
@@ -48,7 +60,7 @@
         <x-print-actions :filename="$filename" landscape :margin="10" />
         <p>A4 lanskap · Jika rekap lebih dari satu halaman, gambar PNG diunduh bersama dalam satu ZIP.</p>
     </header>
-    <main class="sheet report-sheet" data-print-content data-print-table-pages>
+    <main class="sheet report-sheet recap-sheet" style="font: 14px/1.38 Arial, sans-serif" data-print-content data-print-table-pages>
         <header class="brand" data-print-block>
             <x-school-print-heading :school="$school" :title="$title" />
         </header>
@@ -70,7 +82,7 @@
             ]]);
         @endphp
         <div class="table-wrap" role="region" aria-label="Rekap peserta per kelas" tabindex="0">
-            <table>
+            <table cellpadding="8">
                 <colgroup><col style="width:20%"><col span="8" style="width:10%"></colgroup>
                 <thead>
                     <tr><th colspan="9" class="section-title">Rekap peserta per kelas{{ $isSessionReport ? ' · seluruh peserta dalam sesi dan kelas yang dipilih' : '' }}</th></tr>
@@ -94,18 +106,21 @@
 
         @php
             $headers = $isSessionReport
-                ? ['No.' => 4, 'Peserta dan kelas' => 28, 'Absensi sesi' => 11, 'Status ujian' => 12, 'Jawaban' => 7, 'Waktu (WIB)' => 20, 'Nilai' => 11, 'Insiden' => 7]
-                : ['No.' => 4, 'Siswa' => 25, 'Kelas' => 9, 'Mapel' => 17, 'Status ujian' => 13, 'Simpan terakhir (WIB)' => 15, 'Nilai' => 11, 'Insiden' => 6];
+                ? ['No.' => 5, 'Peserta dan kelas' => 27, 'Absensi sesi' => 11, 'Status ujian' => 13, 'Jawaban' => 8, 'Waktu (WIB)' => 17, 'Nilai' => 12, 'Insiden' => 7]
+                : ['No.' => 5, 'Siswa' => 25, 'Kelas' => 8, 'Mapel' => 17, 'Status ujian' => 13, 'Simpan terakhir (WIB)' => 15, 'Nilai' => 10, 'Insiden' => 7];
+            $numericHeaders = ['No.', 'Jawaban', 'Nilai', 'Insiden'];
         @endphp
         <div class="table-wrap" role="region" aria-label="Rincian peserta" tabindex="0">
-            <table>
+            <table cellpadding="8">
                 <colgroup>
                     @foreach ($headers as $width)<col style="width:{{ $width }}%">@endforeach
                 </colgroup>
                 <thead>
                     <tr><th colspan="{{ count($headers) }}" class="section-title">{{ $isSessionReport ? 'Rincian peserta sesi' : 'Rincian aktivitas peserta' }}</th></tr>
                     <tr>
-                        @foreach ($headers as $label => $width)<th scope="col">{{ $label }}</th>@endforeach
+                        @foreach ($headers as $label => $width)
+                            <th scope="col" @class(['number' => in_array($label, $numericHeaders, true)])>{{ $label }}</th>
+                        @endforeach
                     </tr>
                 </thead>
                 <tbody>
@@ -120,12 +135,13 @@
                             $incidents = $isSessionReport ? $attempt?->violation_count : $participant->violation_count;
                         @endphp
                         <tr>
-                            <td class="number">{{ $loop->iteration }}</td>
+                            <td class="number sequence">{{ $loop->iteration }}</td>
                             @if ($isSessionReport)
                                 <td>
-                                    <strong>{{ $participant->student->full_name }}</strong><br>
+                                    <strong class="participant-name">{{ $participant->student->full_name }}</strong>
                                     <span class="muted">{{ $participant->assessmentSubject->schoolClass->name }}{{ $participant->examSession->room_name ? ' · '.$participant->examSession->room_name : '' }}</span><br>
-                                    <span class="muted">NIS {{ $participant->student->student_number ?: '—' }} · NISN {{ $participant->student->nisn ?: '—' }}</span>
+                                    <span class="muted identifier">NIS {{ $participant->student->student_number ?: '—' }}</span>
+                                    <span class="muted identifier">NISN {{ $participant->student->nisn ?: '—' }}</span>
                                 </td>
                                 <td>{{ $checkinLabels[$participant->attendance_status] ?? 'Belum tercatat' }}</td>
                             @else
@@ -135,16 +151,16 @@
                             @endif
                             <td>{{ $participantLabels[$status] ?? 'Perlu pemeriksaan' }}</td>
                             @if ($isSessionReport)
-                                <td>{{ $attempt?->answers_count ?? 0 }} / {{ $participant->assessmentSubject->questions_count }}</td>
+                                <td class="number">{{ $attempt?->answers_count ?? 0 }} / {{ $participant->assessmentSubject->questions_count }}</td>
                                 <td>
-                                    <span class="muted">Mulai</span> {{ $attempt?->started_at?->timezone('Asia/Jakarta')->format('H:i:s') ?? '—' }}<br>
-                                    <span class="muted">Simpan</span> {{ $attempt?->last_seen_at?->timezone('Asia/Jakarta')->format('H:i:s') ?? '—' }}<br>
-                                    <span class="muted">Kumpul</span> {{ $attempt?->submitted_at?->timezone('Asia/Jakarta')->format('H:i:s') ?? '—' }}
+                                    <span class="time"><span class="muted time-label">Mulai</span> {{ $attempt?->started_at?->timezone('Asia/Jakarta')->format('H:i:s') ?? '—' }}</span><br>
+                                    <span class="time"><span class="muted time-label">Simpan</span> {{ $attempt?->last_seen_at?->timezone('Asia/Jakarta')->format('H:i:s') ?? '—' }}</span><br>
+                                    <span class="time"><span class="muted time-label">Kumpul</span> {{ $attempt?->submitted_at?->timezone('Asia/Jakarta')->format('H:i:s') ?? '—' }}</span>
                                 </td>
                             @else
                                 <td>{{ $participant->last_seen_at?->timezone('Asia/Jakarta')->format('d/m/Y H:i:s') ?? '—' }}</td>
                             @endif
-                            <td>{{ $score ?? '—' }}@if ($grading && $grading !== \App\Enums\GradingStatus::Automatic)<br><span class="muted">{{ $grading->label() }}</span>@endif</td>
+                            <td class="number">{{ $score ?? '—' }}@if ($grading && $grading !== \App\Enums\GradingStatus::Automatic)<br><span class="muted">{{ $grading->label() }}</span>@endif</td>
                             <td class="number">{{ $incidents ?? 0 }}{{ $attempt?->security_enabled ? '/'. \App\Services\Exams\ExamSecurityService::LIMIT : '' }}</td>
                         </tr>
                     @empty
@@ -154,7 +170,7 @@
             </table>
         </div>
         <div class="table-wrap" role="region" aria-label="Riwayat pengawasan peserta" tabindex="0">
-            <table>
+            <table cellpadding="8">
                 <colgroup><col style="width:28%"><col style="width:25%"><col style="width:47%"></colgroup>
                 <thead>
                     <tr><th colspan="3" class="section-title">Riwayat pengawasan peserta</th></tr>
