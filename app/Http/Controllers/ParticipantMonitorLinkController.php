@@ -11,6 +11,7 @@ use App\Models\ExamSession;
 use App\Models\SchoolProfile;
 use App\Services\Exams\ExamSecurityService;
 use App\Support\ExamSchedule;
+use App\Support\TablePagination;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -118,16 +119,17 @@ class ParticipantMonitorLinkController extends Controller
             ->when(isset($filters['q']), fn (Builder $query) => $query->where('students.full_name', 'like', '%'.$filters['q'].'%'))
             ->orderByDesc('exam_sessions.starts_at')->orderBy('school_classes.name')
             ->orderBy('students.full_name')->orderBy('exam_assignments.id')
-            ->toBase()->paginate(30, $columns);
+            ->select($columns)->paginateForDisplay()->fragment('participant-list');
 
         $link = $request->only('expires', 'history', 'signature');
         $path = route('participant-monitor.show', $academicYear);
-        $participants->appends($link + $filters);
 
         return response()->view('operations.shared-monitor', [
             'year' => $academicYear,
             'school' => SchoolProfile::query()->first(),
             'participants' => $participants,
+            'pageSizes' => TablePagination::OPTIONS,
+            'pageSize' => TablePagination::selected(),
             'subjects' => $subjectOptions->unique('subject_id')->sortBy('subject_name', SORT_NATURAL | SORT_FLAG_CASE)->pluck('subject_name', 'subject_id'),
             'selectedSubject' => $options->firstWhere('subject_id', $filters['subject_id'] ?? null)?->subject_name,
             'classes' => $options->unique('class_id')->sortBy('class_name', SORT_NATURAL | SORT_FLAG_CASE)->groupBy('grade_level')->sortKeys(),
@@ -150,10 +152,10 @@ class ParticipantMonitorLinkController extends Controller
     private function incidentHistory(Collection $participants): array
     {
         $categories = [...ExamSecurityService::CLIENT_CATEGORIES, 'supervisor_resume', 'supervisor_reset', 'supervisor_submit', 'supervisor_restart'];
-        $active = SecurityIncident::query()->whereIn('exam_attempt_id', $participants->pluck('attempt_id')->filter())
+        $active = SecurityIncident::query()->whereIntegerInRaw('exam_attempt_id', $participants->pluck('attempt_id')->filter()->all())
             ->whereIn('category', $categories)->orderBy('occurred_at')->orderBy('id')
             ->get(['exam_attempt_id', 'category', 'occurred_at', 'details'])->groupBy('exam_attempt_id');
-        $archived = ExamAttemptReset::query()->whereIn('exam_assignment_id', $participants->pluck('assignment_id'))
+        $archived = ExamAttemptReset::query()->whereIntegerInRaw('exam_assignment_id', $participants->pluck('assignment_id')->all())
             ->select('exam_assignment_id', 'created_at')->addSelect('snapshot->security_incidents as incidents')
             ->withCasts(['incidents' => 'array'])->orderBy('id')->get()->groupBy('exam_assignment_id');
 

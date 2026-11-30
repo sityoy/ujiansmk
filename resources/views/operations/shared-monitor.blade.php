@@ -25,6 +25,8 @@
         .button { display: inline-flex; min-height: 40px; align-items: center; text-decoration: none; cursor: pointer; font-size: .88rem; font-weight: 650; }
         .primary { color: #fff; background: #075985; border-color: #075985; }
         :focus-visible { outline: 3px solid #0284c7; outline-offset: 2px; }
+        .summary-controls, .page-size { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+        .page-size select { width: auto; }
         .summary { justify-content: space-between; padding-bottom: 14px; }
         .summary h2 { margin: 0; font-size: 1.15rem; }
         .summary p, .pagination { color: #48627a; font-size: .86rem; }
@@ -85,7 +87,7 @@
         </header>
 
         <form action="{{ $path }}" method="GET" class="panel filters" aria-label="Filter peserta">
-            @include('pagination.query-inputs', ['values' => $link, 'prefix' => null])
+            @include('pagination.query-inputs', ['values' => $link + ['per_page' => $pageSize], 'prefix' => null])
             <div class="fields">
                 <label>Jadwal ujian
                     <select name="date">
@@ -128,7 +130,7 @@
             </div>
             <div class="actions">
                 <button type="submit" class="button primary">Terapkan filter</button>
-                <a class="button" href="{{ route('participant-monitor.show', ['academicYear' => $year, ...$link]) }}">Reset filter</a>
+                <a class="button" href="{{ route('participant-monitor.show', ['academicYear' => $year, ...$link, 'per_page' => $pageSize]) }}">Reset filter</a>
             </div>
         </form>
 
@@ -136,9 +138,22 @@
             <div class="summary">
                 <div>
                     <h2 id="participant-list">Daftar peserta</h2>
-                    <p>{{ number_format($participants->total(), 0, ',', '.') }} data sesi peserta · Data dimuat pukul {{ $refreshedAt }} WIB</p>
+                    <p>Menampilkan {{ number_format($participants->firstItem() ?? 0, 0, ',', '.') }}–{{ number_format($participants->lastItem() ?? 0, 0, ',', '.') }} dari {{ number_format($participants->total(), 0, ',', '.') }} data sesi peserta · Dimuat pukul {{ $refreshedAt }} WIB</p>
                 </div>
-                <a class="button" href="{{ $participants->url($participants->currentPage()) }}">Muat ulang</a>
+                <div class="summary-controls">
+                    <form method="GET" action="{{ $path }}#participant-list" class="page-size">
+                        @include('pagination.query-inputs', ['values' => $link + Illuminate\Support\Arr::except($filters, ['page']), 'prefix' => null])
+                        <label>Data per halaman
+                            <select name="per_page">
+                                @foreach ($pageSizes as $size => $label)
+                                    <option value="{{ $size }}" @selected($pageSize === (string) $size)>{{ $label }}</option>
+                                @endforeach
+                            </select>
+                        </label>
+                        <button type="submit" class="button">Tampilkan</button>
+                    </form>
+                    <a class="button" href="{{ $participants->url($participants->currentPage()) }}">Muat ulang</a>
+                </div>
             </div>
             @unless ($includeHistory)
                 <p class="history-notice">Tautan ini memuat status pengerjaan. Untuk melihat insiden dan riwayat penugasan, buka tautan yang dibuat panitia melalui <strong>Buat Tautan + Riwayat</strong>.</p>

@@ -292,9 +292,9 @@ class GroupedSchedulingTest extends TestCase
             ->assertHeader('Referrer-Policy', 'no-referrer')
             ->assertHeader('X-Robots-Tag', 'noindex, nofollow')
             ->assertSee('Informatika Bersama')->assertSee('Berikutnya')->assertSee('Buat Tautan + Riwayat')->assertDontSee('Mapel Draf Rahasia')
-            ->assertViewHas('participants', fn ($rows) => $rows->total() === 37 && $rows->count() === 30);
+            ->assertViewHas('participants', fn ($rows) => $rows->total() === 37 && $rows->count() === 10);
 
-        $next = $this->get($link.'&page=2')->assertOk()->assertSee('Peserta Bersama 33');
+        $next = $this->get($link.'&page=4')->assertOk()->assertSee('Peserta Bersama 33');
         $previous = $next->viewData('participants')->previousPageUrl();
         $this->get($previous)->assertOk();
 
@@ -319,6 +319,18 @@ class GroupedSchedulingTest extends TestCase
         $this->get($historyLink.'&q=Peserta%20X-2')->assertOk()->assertSee('Ditugaskan')
             ->assertSee('Belum ada catatan insiden.')->assertDontSee('Mulai mengerjakan');
         $this->get($withHistory->viewData('participants')->url(1))->assertOk()->assertSee('Berpindah tab/aplikasi');
+        $this->get($link.'&per_page=15')->assertOk()->assertSee('Data per halaman')
+            ->assertSee('Menampilkan 1–15 dari 37')
+            ->assertViewHas('participants', fn ($rows) => $rows->count() === 15);
+        $historyPage = $this->get($historyLink.'&class_scope=grade%3A10&date=2026-11-11&per_page=20')
+            ->assertOk()->assertSee('Menampilkan 1–20 dari 36');
+        $this->get($historyPage->viewData('participants')->nextPageUrl())
+            ->assertOk()->assertSee('Menampilkan 21–36 dari 36')->assertSee('Berpindah tab/aplikasi')
+            ->assertDontSee('Akses internal operator');
+        $this->get($historyLink.'&class_scope=grade%3A10&date=2026-11-11&per_page=all&page=8')
+            ->assertOk()->assertSee('Menampilkan 1–36 dari 36')->assertSee('Peserta Bersama 01')->assertSee('Peserta X-3')
+            ->assertSee('Berpindah tab/aplikasi')->assertDontSee('Peserta XI-1')->assertDontSee('Berikutnya')
+            ->assertViewHas('participants', fn ($rows) => $rows->count() === 36 && $rows->currentPage() === 1);
         $this->get($link.'&class_scope=grade%3A99')->assertStatus(422);
 
         $this->get($link.'&date=invalid')->assertStatus(422);
