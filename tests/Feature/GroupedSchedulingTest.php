@@ -95,6 +95,61 @@ class GroupedSchedulingTest extends TestCase
             ->getJson(route('operations.activity'))->assertForbidden();
     }
 
+    public function test_activity_schedule_filters_by_grade_and_includes_active_and_archived_incidents_in_reports(): void
+    {
+        [$components, $campus] = $this->makeComponents();
+        $otherSubject = Subject::create(['code' => 'DAY-INF', 'name' => 'Informatika Hari Berikutnya', 'is_active' => true]);
+        $otherComponent = $components[0]->replicate()->fill(['subject_id' => $otherSubject->id]);
+        $otherComponent->save();
+        foreach ([$components[0], $components[3], $otherComponent] as $i => $component) {
+            $this->post(route('scheduling.sessions.store'), [
+                ...$this->scheduleData($component, $campus),
+                'scope' => $i === 0 ? 'grade' : 'class',
+                'starts_at' => $i === 2 ? '2026-11-17 08:00:00' : '2026-11-16 08:00:00',
+            ])->assertSessionHasNoErrors();
+        }
+        $session = $components[0]->examSessions()->sole();
+        $assignment = $session->assignments()->sole();
+        $assignment->attemptResets()->create([
+            'original_attempt_id' => 999,
+            'performed_by_user_id' => auth()->id(),
+            'reason' => 'Alasan pemeriksaan dari percobaan lama',
+            'snapshot' => [
+                'answers' => [['answer' => 'ISI JAWABAN RAHASIA']],
+                'security_incidents' => [[
+                    'category' => 'tab_hidden', 'occurred_at' => '2026-11-16T08:06:00+07:00',
+                    'details' => ['counted' => true],
+                ]],
+            ],
+        ]);
+        $attempt = $assignment->attempt()->create([
+            'status' => AttemptStatus::Submitted, 'started_at' => '2026-11-16 08:12:00',
+            'violation_count' => 1, 'device_session_hash' => str_repeat('c', 64),
+        ]);
+        $attempt->securityIncidents()->create([
+            'category' => 'fullscreen_exit', 'severity' => 1, 'occurred_at' => '2026-11-16 08:13:00',
+            'details' => ['counted' => true, 'context' => ['viewport_width' => 313, 'viewport_height' => 717]],
+        ]);
+        $filters = ['activity_date' => '2026-11-16', 'activity_grade_level' => 10];
+        $this->get(route('operations.index', $filters))->assertOk()
+            ->assertSee('Semua Kelas X')->assertSee('Semua Kelas XI')->assertSee('Selasa, 17 November 2026')
+            ->assertViewHas('activitySubjects', fn ($subjects) => $subjects->pluck('id')->all() === [$components[0]->subject_id])
+            ->assertViewHas('activity', fn ($activity) => $activity->total() === 3);
+        $dayTwo = $this->get(route('operations.index', ['activity_date' => '2026-11-17', 'activity_grade_level' => 10]));
+        $dayTwo->assertOk()->assertViewHas('activitySubjects', fn ($subjects) => $subjects->pluck('id')->all() === [$otherSubject->id])
+            ->assertViewHas('activity', fn ($activity) => $activity->total() === 1);
+        $poll = $this->getJson(route('operations.activity', $filters))->assertOk()->json('html');
+        $this->assertStringContainsString('Peserta X-3', $poll);
+        $this->assertStringNotContainsString('Peserta XI-1', $poll);
+
+        foreach ([route('operations.activity.recap', $filters), route('operations.sessions.recap', [$session, 'class' => 'all'])] as $report) {
+            $this->get($report)->assertOk()->assertSee('Riwayat pengawasan peserta')
+                ->assertSeeInOrder(['Berpindah tab/aplikasi', 'Ujian diulang oleh pengawas', 'Keluar layar penuh'])
+                ->assertSee('16/11/2026 08:06:00')->assertSee('Alasan pemeriksaan dari percobaan lama')
+                ->assertDontSee('ISI JAWABAN RAHASIA')->assertDontSee('Layar 313×717')->assertDontSee('Peserta XI-1');
+        }
+    }
+
     public function test_operations_reports_use_the_full_filtered_roster_and_respect_session_access(): void
     {
         [$components, $campus] = $this->makeComponents();

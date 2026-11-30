@@ -53,10 +53,21 @@ trap 'rm -rf -- "$stage"; if [[ -n "$cache_stage" ]]; then rm -rf -- "$cache_sta
 git diff --name-only --no-renames "$current" "$candidate" > "$stage/files"
 while IFS= read -r file; do
     case "$file" in
-        app/Http/Controllers/ExamOperationsController.php|app/Http/Controllers/ParticipantMonitorLinkController.php|        app/Http/Middleware/SetBrowserSecurityHeaders.php|app/Services/Exams/ExamAttemptResetService.php|        app/Services/Exams/ExamSecurityService.php|app/Support/TablePagination.php|routes/web.php)
+        app/Http/Controllers/ExamOperationsController.php|app/Http/Controllers/ParticipantMonitorLinkController.php|\
+        app/Http/Middleware/SetBrowserSecurityHeaders.php|app/Services/Exams/ExamAttemptResetService.php|\
+        app/Services/Exams/ExamSecurityService.php|app/Support/TablePagination.php|routes/web.php)
             git show "$candidate:$file" | php -l
             ;;
-        public/js/participant-polling.js|public/build/manifest.json|public/build/assets/app-*.css|        resources/views/operations/activity-history.blade.php|resources/views/operations/activity-table.blade.php|        resources/views/operations/class-recap.blade.php|resources/views/operations/index.blade.php|        resources/views/operations/recap-report.blade.php|resources/views/operations/reset-violations-form.blade.php|        resources/views/operations/shared-monitor.blade.php|resources/views/operations/show.blade.php|        resources/views/pagination/data.blade.php|scripts/deploy-live-reset.sh|        tests/Browser/participant-polling.test.mjs|tests/Feature/GroupedSchedulingTest.php|tests/Feature/StudentExamFlowTest.php)
+        public/js/participant-polling.js|public/build/manifest.json|public/build/assets/app-*.css|\
+        resources/views/operations/activity-history.blade.php|resources/views/operations/activity-table.blade.php|\
+        resources/views/operations/class-recap.blade.php|resources/views/operations/index.blade.php|\
+        resources/views/operations/recap-report.blade.php|resources/views/operations/reset-violations-form.blade.php|\
+        resources/views/operations/shared-monitor.blade.php|resources/views/operations/show.blade.php|\
+        resources/views/components/exam-incident-entry.blade.php|resources/views/pagination/data.blade.php|\
+        resources/views/questions/index.blade.php|resources/views/questions/print.blade.php|\
+        resources/views/trial-question-banks/questions.blade.php|scripts/deploy-live-reset.sh|\
+        tests/Browser/participant-polling.test.mjs|tests/Feature/GroupedSchedulingTest.php|\
+        tests/Feature/QuestionBankAccessTest.php|tests/Feature/StudentExamFlowTest.php)
             ;;
         *)
             fail "Perubahan di luar paket pemantauan: $file. Checkout belum diubah."
@@ -97,6 +108,7 @@ php artisan route:list --json > "$stage/current-routes.json"
     export APP_EVENTS_CACHE="$stage/events.php" VIEW_COMPILED_PATH="$stage/views"
     php artisan route:cache
     php artisan view:cache
+    find "$stage/views" -type f -name "*.php" -print0 | xargs -0 -r -n 1 php -l >/dev/null
     php artisan route:list --json > "$stage/candidate-routes.json"
 )
 

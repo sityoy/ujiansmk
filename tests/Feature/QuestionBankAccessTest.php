@@ -13,6 +13,7 @@ use App\Models\AssessmentSubject;
 use App\Models\Campus;
 use App\Models\ExamSession;
 use App\Models\SchoolClass;
+use App\Models\SchoolProfile;
 use App\Models\Subject;
 use App\Models\User;
 use App\Services\Exams\StudentOptionOrder;
@@ -138,12 +139,19 @@ class QuestionBankAccessTest extends TestCase
             ->assertSee('aria-label="Perbesar atau perkecil Gambar soal '.$question->position.'"', false)
             ->assertSeeInOrder([$question->statement, Storage::url($question->question_image_path), $question->question_text, 'Pilihan E']);
 
+        $this->get(route('scheduling.questions.index', $assigned))->assertOk()
+            ->assertSee(route('scheduling.questions.pdf', [$assigned, 'per_page' => 10, 'page' => 1, 'kunci' => 1]));
+        $this->get(route('scheduling.questions.pdf', $assigned))->assertOk()
+            ->assertSee('images/logo-ypmi-bahagia.jpeg');
+        SchoolProfile::create(['name' => 'SMK ISLAM BAHAGIA', 'logo_path' => 'school/logo-bahagia.png']);
+
         $this->get(route('scheduling.questions.pdf', $assigned))->assertOk()
             ->assertHeader('X-Robots-Tag', 'noindex, nofollow')
             ->assertSee('Naskah Peserta')->assertSee('data-document-download="pdf"', false)
             ->assertDontSee('data-document-download="png"', false)->assertDontSee('Kunci Jawaban · Pegangan Guru')
             ->assertSeeInOrder([$question->statement, $question->question_image_path, $question->question_text, 'Pilihan E', 'exam-options/lembar-dokumen.pdf']);
         $this->get(route('scheduling.questions.pdf', [$assigned, 'kunci' => 1]))->assertOk()
+            ->assertSee('SMK ISLAM BAHAGIA')->assertSee(route('school.logo', ['v' => 'logo-bahagia.png']))
             ->assertSee('Kunci Jawaban · Pegangan Guru')->assertSee('<td>E</td>', false);
     }
 
@@ -653,7 +661,9 @@ XML);
             ->assertDontSee('data-save-url=', false);
         $this->get(route('scheduling.questions.pdf', [$assigned, 'page' => 4, 'per_page' => 15]))->assertOk()
             ->assertSee('54 soal')->assertSee('Pertanyaan 1')->assertSee('Soal yang direvisi')
-            ->assertDontSee('Pilih satu jawaban yang paling tepat');
+            ->assertDontSee('Ikuti petunjuk jumlah pilihan pada setiap soal pilihan ganda.');
+        $this->get(route('scheduling.questions.pdf', [$assigned, 'kunci' => 1]))->assertOk()
+            ->assertDontSee('Kunci Jawaban · Pegangan Guru');
         $this->get(route('scheduling.questions.preview', [$assigned, 'soal' => $saved->id, 'per_page' => 15]))
             ->assertOk()->assertSee('Soal nomor 54 pada tampilan peserta.')->assertSee('Soal yang direvisi')
             ->assertDontSee('Pertanyaan 53')->assertSee('Simulasikan seluruh soal');

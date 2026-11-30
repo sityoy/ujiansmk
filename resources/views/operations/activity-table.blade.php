@@ -1,6 +1,6 @@
 @php
     $historyFilters = request()->only('academic_year_id', 'date', 'weekday', 'status', 'session_search', 'activity_q',
-        'activity_class_id', 'activity_subject_id', 'activity_refresh', 'attempts_page', 'attempts_per_page');
+        'activity_date', 'activity_grade_level', 'activity_class_id', 'activity_subject_id', 'activity_refresh', 'attempts_page', 'attempts_per_page');
     $canResetParticipant = in_array(auth()->user()->role->value, ['super_admin', 'committee', 'principal'], true);
     $resetLimit = \App\Services\Exams\ExamResetAllowance::LIMIT;
     $violationLimit = \App\Services\Exams\ExamSecurityService::LIMIT;

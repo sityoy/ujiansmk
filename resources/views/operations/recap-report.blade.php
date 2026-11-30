@@ -153,6 +153,48 @@
                 </tbody>
             </table>
         </div>
+        <div class="table-wrap" role="region" aria-label="Riwayat pengawasan peserta" tabindex="0">
+            <table>
+                <colgroup><col style="width:28%"><col style="width:25%"><col style="width:47%"></colgroup>
+                <thead>
+                    <tr><th colspan="3" class="section-title">Riwayat pengawasan peserta</th></tr>
+                    <tr><th scope="col">Peserta dan kelas</th><th scope="col">Mapel dan jadwal (WIB)</th><th scope="col">Waktu dan kejadian (WIB)</th></tr>
+                </thead>
+                <tbody>
+                    @php
+                        $hasAuditRows = false;
+                    @endphp
+                    @foreach ($participants as $participant)
+                        @php
+                            $history = $participant->attemptResets->flatMap(fn ($reset) => [
+                                ...($reset->archived_incidents ?? []),
+                                [
+                                    'category' => 'supervisor_restart', 'occurred_at' => $reset->created_at,
+                                    'details' => ['reviewer_name' => $reset->performedBy?->name, 'reason' => $reset->reason],
+                                ],
+                            ])->concat($participant->attempt?->securityIncidents ?? []);
+                            $participantName = $isSessionReport ? $participant->student->full_name : $participant->participant_name;
+                            $className = $isSessionReport ? $participant->assessmentSubject->schoolClass->name : $participant->class_name;
+                            $subjectName = $isSessionReport ? $participant->assessmentSubject->subject->name : $participant->subject_name;
+                            $startsAt = $isSessionReport ? $participant->examSession->starts_at : $participant->session_starts_at;
+                        @endphp
+                        @foreach ($history as $incident)
+                            @php
+                                $hasAuditRows = true;
+                            @endphp
+                            <tr>
+                                <td><strong>{{ $participantName }}</strong><br><span class="muted">{{ $className }}</span></td>
+                                <td>{{ $subjectName }}<br><span class="muted">{{ $startsAt->timezone('Asia/Jakarta')->format('d/m/Y H:i') }}</span></td>
+                                <td><x-exam-incident-entry :incident="$incident" for-print /></td>
+                            </tr>
+                        @endforeach
+                    @endforeach
+                    @unless ($hasAuditRows)
+                        <tr><td colspan="3">Belum ada riwayat pengawasan sesuai filter.</td></tr>
+                    @endunless
+                </tbody>
+            </table>
+        </div>
     </main>
 </body>
 </html>
