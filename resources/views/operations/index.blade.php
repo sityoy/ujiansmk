@@ -197,15 +197,13 @@
                             @endforeach
                         </select>
                     </label>
-                    <label class="flex items-center gap-2 px-2 py-2 text-sm text-slate-300">
-                        <input type="checkbox" name="history" value="1"> Sertakan riwayat insiden
-                    </label>
-                    <button type="submit" class="rounded-xl bg-cyan-400 px-3 py-2 text-sm font-semibold text-slate-950">Buat Tautan</button>
+                    <button type="submit" name="history" value="1" class="rounded-xl bg-cyan-400 px-3 py-2 text-sm font-semibold text-slate-950">Buat Tautan + Riwayat</button>
+                    <button type="submit" class="rounded-xl border border-white/10 px-3 py-2 text-sm font-semibold text-slate-300">Buat Tautan Status</button>
                 </form>
             </div>
             @if ($monitorLink = session('participantMonitorLink'))
                 <div class="mt-4 space-y-2 rounded-xl border border-cyan-400/30 p-4">
-                    <label for="participant-monitor-link" class="block text-sm text-slate-300">Tautan {{ $monitorLink['year'] }} · Berlaku sampai {{ $monitorLink['expires'] }}</label>
+                    <label for="participant-monitor-link" class="block text-sm text-slate-300">{{ ($monitorLink['includes_history'] ?? false) ? 'Tautan dengan insiden dan riwayat' : 'Tautan status peserta' }} · {{ $monitorLink['year'] }} · Berlaku sampai {{ $monitorLink['expires'] }}</label>
                     <div class="flex flex-wrap items-center gap-2">
                         <input id="participant-monitor-link" type="url" readonly value="{{ $monitorLink['url'] }}" onclick="this.select()"
                             class="w-full min-w-0 flex-1 rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-sm text-slate-200">
