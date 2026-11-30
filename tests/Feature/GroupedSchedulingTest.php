@@ -74,6 +74,17 @@ class GroupedSchedulingTest extends TestCase
         $this->assertStringContainsString('action="'.route('operations.index').'#aktivitas-pengerjaan"', $result);
         $this->assertStringContainsString('name="activity_refresh" value="60"', $result);
         $this->assertStringNotContainsString('<option value="all"', $result);
+        $otherSubject = Subject::create(['code' => 'INF-RKP', 'name' => 'Informatika Rekap', 'is_active' => true]);
+        $component = $components[1]->replicate()->fill(['subject_id' => $otherSubject->id]);
+        $component->save();
+        $this->post(route('scheduling.sessions.store'), [
+            ...$this->scheduleData($component, $campus), 'scope' => 'class',
+            'starts_at' => '2026-11-16T10:00', 'ends_at' => '2026-11-16T11:15',
+        ])->assertSessionHasNoErrors();
+        $subjectResult = $this->getJson(route('operations.activity', $args + ['activity_subject_id' => $otherSubject->id]))
+            ->assertOk()->json('html');
+        $this->assertStringContainsString('Informatika Rekap', $subjectResult);
+        $this->assertStringNotContainsString('Administrasi Pajak', $subjectResult);
 
         $this->actingAs($components[2]->teacher);
         $restricted = $this->getJson(route('operations.activity', $args))->assertOk()->json('html');

@@ -35,15 +35,18 @@ class ExamAttemptResetService
             });
     }
 
-    public function reset(ExamAssignment $assignment, User $actor, string $reason): void
+    public function reset(ExamAssignment $assignment, User $actor, string $reason, ?int $expectedAttemptId = null): void
     {
-        DB::transaction(function () use ($assignment, $actor, $reason): void {
+        DB::transaction(function () use ($assignment, $actor, $reason, $expectedAttemptId): void {
             $assignment = ExamAssignment::query()->lockForUpdate()->findOrFail($assignment->id);
             $assignment->load('examSession');
             $attempt = ExamAttempt::query()->where('exam_assignment_id', $assignment->id)
                 ->lockForUpdate()->first();
             if (! $attempt) {
                 throw ValidationException::withMessages(['attempt' => 'Peserta belum pernah memulai ujian ini.']);
+            }
+            if ($expectedAttemptId !== null && $attempt->id !== $expectedAttemptId) {
+                throw ValidationException::withMessages(['attempt' => 'Percobaan peserta sudah berubah. Muat ulang riwayat sebelum mereset.']);
             }
             $attempt->load(['answers', 'securityIncidents']);
             if ($assignment->examSession->status === SessionStatus::Closed || now()->gte($assignment->examSession->ends_at)) {

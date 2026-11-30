@@ -14,6 +14,7 @@ use App\Models\ExamAttempt;
 use App\Models\ExamSession;
 use App\Models\TrialExam;
 use App\Services\Exams\ExamAttemptResetService;
+use App\Services\Exams\ExamResetAllowance;
 use App\Services\Exams\ExamSecurityService;
 use App\Services\Exams\ExamSessionService;
 use App\Support\TablePagination;
@@ -22,6 +23,7 @@ use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
 use Illuminate\Validation\Rule;
@@ -67,6 +69,7 @@ class ExamOperationsController extends Controller
             'sessions' => $groupedSessions,
             ...$this->activityData($activitySessions),
             'activityClasses' => $sessionRows->pluck('assessmentSubject.schoolClass')->unique('id')->sortBy('name', SORT_NATURAL),
+            'activitySubjects' => $sessionRows->pluck('assessmentSubject.subject')->unique('id')->sortBy('name', SORT_NATURAL),
             'trialExams' => TrialExam::query()
                 ->visibleToMonitor($request->user())
                 ->with(['questionBank.subject'])
@@ -96,6 +99,25 @@ class ExamOperationsController extends Controller
         ])->header('Cache-Control', 'private, no-store');
     }
 
+    public function activityHistory(Request $request, ExamAssignment $assignment): Response
+    {
+        $this->authorizeSessionAccess($request, $assignment->examSession);
+        $filters = $this->indexFilters($request);
+        $assignment->load([
+            'student', 'assessmentSubject.subject', 'assessmentSubject.schoolClass',
+            'attempt.securityIncidents' => fn ($query) => $query->orderBy('id'),
+            'attemptResets' => fn ($query) => $query->with('performedBy')->latest(),
+        ]);
+
+        return response()->view('operations.activity-history', [
+            'assignment' => $assignment,
+            'backUrl' => route('operations.index', $filters + $request->only('attempts_page', 'attempts_per_page')).'#aktivitas-pengerjaan',
+            'canReset' => $assignment->attempt && $assignment->security_reset_count < ExamResetAllowance::LIMIT
+                && $assignment->examSession->status !== SessionStatus::Closed && now()->lt($assignment->examSession->ends_at)
+                && in_array($request->user()->role, [UserRole::SuperAdmin, UserRole::Committee, UserRole::Principal], true),
+        ])->header('Cache-Control', 'private, no-store');
+    }
+
     private function indexFilters(Request $request): array
     {
         $filters = $request->validate([
@@ -104,6 +126,7 @@ class ExamOperationsController extends Controller
             'weekday' => ['nullable', 'integer', 'between:1,7'],
             'status' => ['nullable', Rule::enum(SessionStatus::class)],
             'activity_class_id' => ['nullable', 'integer', 'min:1'],
+            'activity_subject_id' => ['nullable', 'integer', 'min:1'],
             'activity_refresh' => ['nullable', Rule::in(['30', '60'])],
         ]);
 
@@ -139,8 +162,11 @@ class ExamOperationsController extends Controller
 
     private function activitySessions(Builder $sessions, array $filters): Builder
     {
-        return (clone $sessions)->when($filters['activity_class_id'] ?? null, fn (Builder $query, $classId) => $query
-            ->whereHas('assessmentSubject', fn (Builder $subject) => $subject->where('school_class_id', $classId)));
+        return (clone $sessions)
+            ->when($filters['activity_class_id'] ?? null, fn (Builder $query, $classId) => $query
+                ->whereHas('assessmentSubject', fn (Builder $subject) => $subject->where('school_class_id', $classId)))
+            ->when($filters['activity_subject_id'] ?? null, fn (Builder $query, $subjectId) => $query
+                ->whereHas('assessmentSubject', fn (Builder $subject) => $subject->where('subject_id', $subjectId)));
     }
 
     private function activityData(Builder $sessions): array
@@ -163,14 +189,18 @@ class ExamOperationsController extends Controller
             ->join('assessment_subjects', 'assessment_subjects.id', '=', 'exam_assignments.assessment_subject_id')
             ->join('school_classes', 'school_classes.id', '=', 'assessment_subjects.school_class_id')
             ->join('subjects', 'subjects.id', '=', 'assessment_subjects.subject_id')
+            ->join('exam_sessions', 'exam_sessions.id', '=', 'exam_assignments.exam_session_id')
             ->leftJoin('exam_attempts as activity_attempt', 'activity_attempt.exam_assignment_id', '=', 'exam_assignments.id')
             ->select([
+                'exam_assignments.id', 'exam_assignments.security_reset_count',
+                'exam_sessions.status as session_status', 'exam_sessions.ends_at as session_ends_at',
                 'students.full_name as participant_name', 'school_classes.name as class_name', 'subjects.name as subject_name',
                 'exam_assignments.status', 'activity_attempt.status as attempt_status', 'activity_attempt.last_seen_at',
                 'activity_attempt.score', 'activity_attempt.grading_status', 'activity_attempt.violation_count',
                 'activity_attempt.security_locked_at',
             ])
-            ->withCasts(['attempt_status' => AttemptStatus::class, 'last_seen_at' => 'datetime', 'score' => 'decimal:2'])
+            ->withCasts(['attempt_status' => AttemptStatus::class, 'last_seen_at' => 'datetime', 'score' => 'decimal:2',
+                'session_status' => SessionStatus::class, 'session_ends_at' => 'datetime'])
             ->orderByRaw('CASE WHEN activity_attempt.id IS NULL THEN 1 ELSE 0 END')
             ->orderByRaw('COALESCE(activity_attempt.submitted_at, activity_attempt.last_seen_at, activity_attempt.started_at) DESC')
             ->orderBy('exam_assignments.id');
@@ -370,8 +400,8 @@ class ExamOperationsController extends Controller
     {
         $filters = $this->indexFilters($request);
         $validated = $request->validateWithBag('activityReset', ['reason' => ['required', 'string', 'min:5', 'max:1000']]);
-        $sessions = $this->indexSessions($request, $filters)
-            ->where('status', '!=', SessionStatus::Closed)
+        $sessions = $this->activitySessions($this->indexSessions($request, $filters), $filters)
+            ->where('exam_sessions.status', '!=', SessionStatus::Closed)
             ->where('ends_at', '>', now());
 
         $locked = ExamAttempt::query()
@@ -379,9 +409,7 @@ class ExamOperationsController extends Controller
             ->where('security_enabled', true)
             ->whereNotNull('security_locked_at')
             ->whereHas('assignment', fn (Builder $query) => $query->visibleInRoster()
-                ->whereIn('exam_session_id', $sessions->select('id'))
-                ->when($filters['activity_class_id'] ?? null, fn (Builder $query, $classId) => $query
-                    ->whereHas('assessmentSubject', fn (Builder $subject) => $subject->where('school_class_id', $classId))))
+                ->whereIn('exam_session_id', $sessions->select('id')))
             ->orderBy('id')
             ->get(['id', 'exam_assignment_id', 'security_lock_version']);
 
@@ -409,8 +437,9 @@ class ExamOperationsController extends Controller
     ): RedirectResponse {
         $validated = $request->validate([
             'reason' => ['required', 'string', 'min:5', 'max:1000'],
+            'attempt_id' => ['sometimes', 'required', 'integer', 'min:1'],
         ]);
-        $resets->reset($assignment, $request->user(), $validated['reason']);
+        $resets->reset($assignment, $request->user(), $validated['reason'], isset($validated['attempt_id']) ? (int) $validated['attempt_id'] : null);
 
         return back()->with('status', 'Ujian peserta direset. Siswa dapat memulai lagi dari awal; audit reset tetap tersimpan.');
     }

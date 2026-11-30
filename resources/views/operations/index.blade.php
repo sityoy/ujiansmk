@@ -9,6 +9,7 @@
         $statusLabels = ['draft' => 'Draf', 'published' => 'Terbit', 'active' => 'Aktif', 'closed' => 'Ditutup'];
         $selectedWeekday = (int) ($filters['weekday'] ?? 0);
         $selectedClassId = (int) ($filters['activity_class_id'] ?? 0);
+        $selectedSubjectId = (int) ($filters['activity_subject_id'] ?? 0);
         $refreshSeconds = (int) ($filters['activity_refresh'] ?? 30);
         $sessionPageOptions = request()->only('sessions_per_page', 'attempts_per_page', 'trials_per_page');
         $activityContext = request()->only('sessions_page', 'trials_page') + $sessionPageOptions;
@@ -18,6 +19,9 @@
         $activityClassLabel = $selectedClassId
             ? ($activityClasses->firstWhere('id', $selectedClassId)?->name ?? 'Kelas yang dipilih')
             : 'Semua Kelas';
+        $activitySubjectLabel = $selectedSubjectId
+            ? ($activitySubjects->firstWhere('id', $selectedSubjectId)?->name ?? 'Mapel yang dipilih')
+            : 'Semua Mapel';
     @endphp
 
     @if ($errors->any())
@@ -189,6 +193,18 @@
                         class="rounded-xl border px-4 py-2 text-sm {{ $classId === $selectedClassId ? 'border-cyan-400/40 bg-cyan-400/10 text-cyan-300' : 'border-white/10 text-slate-400' }}">{{ $label }}</a>
                 @endforeach
             </nav>
+            <form method="GET" action="{{ route('operations.index') }}#aktivitas-pengerjaan" class="mt-4 flex flex-wrap items-end gap-2">
+                @include('pagination.query-inputs', ['values' => request()->except('activity_subject_id', 'attempts_page'), 'prefix' => null])
+                <label class="text-xs text-slate-400">Mata pelajaran
+                    <select name="activity_subject_id" class="mt-1 block rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-sm text-slate-200">
+                        <option value="">Semua Mapel</option>
+                        @foreach ($activitySubjects as $subject)
+                            <option value="{{ $subject->id }}" @selected($subject->id === $selectedSubjectId)>{{ $subject->name }}</option>
+                        @endforeach
+                    </select>
+                </label>
+                <button class="rounded-xl bg-cyan-400 px-3 py-2 text-sm font-semibold text-slate-950">Tampilkan Mapel</button>
+            </form>
             @if (\Illuminate\Support\Facades\Route::has('operations.activity.reset-locked')
                 && in_array(auth()->user()->role->value, ['super_admin', 'committee', 'principal'], true))
                 @if (session('activity_reset_status'))
@@ -199,7 +215,7 @@
                     <form method="POST" action="{{ route('operations.activity.reset-locked', $filters) }}"
                         class="mt-3 space-y-3" onsubmit="return confirm('Reset pelanggaran semua peserta yang terkunci sesuai filter? Peserta yang memenuhi syarat akan melanjutkan ujian yang sama.')">
                         @csrf
-                        <p class="text-sm text-slate-300">{{ $activityClassLabel }} · {{ $filters['date'] ?? ($weekdays[$selectedWeekday] ?? 'Semua Hari') }}. Reset berlaku di seluruh halaman tabel dalam filter ini.</p>
+                        <p class="text-sm text-slate-300">{{ $activityClassLabel }} · {{ $activitySubjectLabel }} · {{ $filters['date'] ?? ($weekdays[$selectedWeekday] ?? 'Semua Hari') }}. Reset berlaku di seluruh halaman tabel dalam filter ini.</p>
                         <p class="text-xs text-slate-400">Pelanggaran kembali ke 0 dan kunci dibuka. Jawaban, waktu, dan riwayat ujian tetap tersimpan. Setiap reset memakai satu jatah pemulihan peserta.</p>
                         <label for="reset-locked-reason" class="block text-sm text-slate-300">Alasan reset
                             <textarea id="reset-locked-reason" name="reason" required minlength="5" maxlength="1000" rows="2"

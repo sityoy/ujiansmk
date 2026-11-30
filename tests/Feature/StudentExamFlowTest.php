@@ -940,9 +940,22 @@ class StudentExamFlowTest extends TestCase
         $this->securityEvent($student, $attempt)->assertOk();
         $admin = User::factory()->create(['role' => UserRole::SuperAdmin]);
         $url = route('operations.assignments.reset-attempt', $assignment);
+        $history = route('operations.activity.history', [$assignment, 'activity_class_id' => $assignment->assessmentSubject->school_class_id]);
+        $proctor = User::factory()->create(['role' => UserRole::Proctor]);
+        $otherTeacher = User::factory()->create(['role' => UserRole::Teacher]);
+        $this->actingAs($otherTeacher)->get($history)->assertForbidden();
+        $this->actingAs($student)->get($history)->assertForbidden();
+        $this->actingAs($proctor)->get($history)->assertOk()->assertDontSee('Alasan reset ulang');
+        $this->actingAs($admin)->get(route('operations.index'))->assertOk()
+            ->assertSee('Lihat Riwayat')->assertSee('Reset & Ulang');
+        $this->get($history)->assertOk()->assertHeader('Cache-Control', 'no-store, private')
+            ->assertSee('Alasan reset ulang')->assertSee('name="attempt_id" value="'.$attempt->id.'"', false);
+        $this->from($history)->post($url, ['reason' => '', 'attempt_id' => $attempt->id])
+            ->assertSessionHasErrors('reason');
 
-        $this->actingAs($admin)->post($url, ['reason' => 'Perangkat bermasalah dan ujian harus diulang.'])
-            ->assertSessionHasNoErrors();
+        $reason = 'Perangkat bermasalah dan ujian harus diulang.';
+        $this->post($url, ['reason' => $reason, 'attempt_id' => $attempt->id])
+            ->assertRedirect($history)->assertSessionHasNoErrors();
         $this->assertDatabaseMissing('exam_attempts', ['id' => $attempt->id]);
         $this->assertDatabaseCount('exam_answers', 0);
         $this->assertSame(AssignmentStatus::Scheduled, $assignment->fresh()->status);
@@ -951,10 +964,14 @@ class StudentExamFlowTest extends TestCase
             'original_attempt_id' => $attempt->id,
             'performed_by_user_id' => $admin->id,
         ]);
+        $this->get($history)->assertOk()->assertSee($reason)->assertSee($admin->name)
+            ->assertSee('Riwayat pengawasan')->assertDontSee('Alasan reset ulang');
 
         $newAttempt = $this->startAttempt($assignment->fresh());
         $this->assertNotSame($attempt->id, $newAttempt->id);
         $this->assertSame(0, $newAttempt->answers()->count());
+        $this->post($url, ['reason' => $reason, 'attempt_id' => $attempt->id])->assertSessionHasErrors('attempt');
+        $this->assertDatabaseHas('exam_attempts', ['id' => $newAttempt->id]);
     }
 
     public function test_proctor_cannot_reset_entire_attempt(): void
