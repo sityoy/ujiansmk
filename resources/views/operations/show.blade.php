@@ -131,21 +131,19 @@
                                             <button class="rounded-lg bg-amber-400 px-3 py-2 text-xs font-semibold text-slate-950">Simpan keputusan</button>
                                         </form>
                                     @endif
-                                    @if ($assignment->security_reset_count < 2 && $attempt->security_enabled && $attempt->status->value === 'in_progress' && $attempt->violation_count > 0 && in_array(auth()->user()->role->value, ['super_admin', 'committee', 'principal'], true))
-                                        <form method="POST" action="{{ route('operations.attempts.reset-violations', $attempt) }}" class="mt-3 space-y-2 border-t border-white/10 pt-3" onsubmit="return confirm('Reset hitungan pelanggaran peserta ke 0? Jawaban dan riwayat tetap disimpan.')">
-                                            @csrf
-                                            <label class="block text-xs text-rose-200">Alasan reset pelanggaran (wajib)
-                                                <textarea name="reason" required minlength="5" maxlength="1000" rows="2" class="mt-1 w-full rounded-lg border border-white/20 bg-slate-950 p-2 text-white"></textarea>
-                                            </label>
-                                            <p class="text-xs leading-5 text-slate-400">Reset membuka kunci dan memberi jatah 2 pelanggaran baru. Jawaban, batas waktu asli, dan riwayat kejadian tidak dihapus.</p>
-                                            <button class="rounded-lg border border-rose-300/40 px-3 py-2 text-xs font-semibold text-rose-200">Reset pelanggaran ke 0</button>
-                                        </form>
+                                    @if ($assignment->security_reset_count < \App\Services\Exams\ExamResetAllowance::LIMIT
+                                        && $attempt->security_enabled && $attempt->status === \App\Enums\AttemptStatus::InProgress
+                                        && $attempt->violation_count >= \App\Services\Exams\ExamSecurityService::LIMIT
+                                        && in_array(auth()->user()->role->value, ['super_admin', 'committee', 'principal'], true)
+                                        && ! app(\App\Services\Exams\ExamAttemptService::class)->isExpired($attempt->setRelation('assignment', $assignment)))
+                                        @include('operations.reset-violations-form', ['resetAttempt' => $attempt])
                                     @endif
                                     @if ($assignment->security_reset_count < 2 && in_array(auth()->user()->role->value, ['super_admin', 'committee', 'principal'], true) && $assignment->examSession->status->value !== 'closed' && now()->lt($assignment->examSession->ends_at))
                                         <details class="mt-3 border-t border-white/10 pt-3">
                                             <summary class="cursor-pointer text-xs font-semibold text-rose-300">Reset dan ulang pada peserta ini</summary>
                                             <form method="POST" action="{{ route('operations.assignments.reset-attempt', $assignment) }}" class="mt-3 space-y-2" onsubmit="return confirm('Reset ujian peserta ini agar bisa mengulang dari awal? Jawaban dan nilai percobaan aktif akan dikeluarkan dari sesi.')">
                                                 @csrf
+                                                <input type="hidden" name="attempt_id" value="{{ $attempt->id }}">
                                                 <textarea name="reason" required minlength="5" maxlength="1000" rows="2" placeholder="Alasan peserta ini perlu mengulang…" class="w-full rounded-lg border border-rose-300/30 bg-slate-950 p-2 text-xs text-white"></textarea>
                                                 <p class="text-xs leading-5 text-slate-400">Peserta ini kembali ke status Belum mulai dan dapat mengulang selama sesi masih tersedia. Percobaan sebelumnya disimpan dalam riwayat reset.</p>
                                                 <button class="rounded-lg bg-rose-400 px-3 py-2 text-xs font-semibold text-slate-950">Reset dan izinkan ulang</button>

@@ -15,6 +15,7 @@ use App\Models\ExamSession;
 use App\Models\SchoolProfile;
 use App\Models\TrialExam;
 use App\Services\Exams\ExamAttemptResetService;
+use App\Services\Exams\ExamAttemptService;
 use App\Services\Exams\ExamResetAllowance;
 use App\Services\Exams\ExamSecurityService;
 use App\Services\Exams\ExamSessionService;
@@ -150,12 +151,18 @@ class ExamOperationsController extends Controller
             'attemptResets' => fn ($query) => $query->with('performedBy')->latest(),
         ]);
 
+        $attempt = $assignment->attempt;
+        $canUseReset = $attempt && $assignment->security_reset_count < ExamResetAllowance::LIMIT
+            && in_array($request->user()->role, [UserRole::SuperAdmin, UserRole::Committee, UserRole::Principal], true);
+
         return response()->view('operations.activity-history', [
             'assignment' => $assignment,
             'backUrl' => route('operations.index', $filters + $request->only('attempts_page', 'attempts_per_page')).'#aktivitas-pengerjaan',
-            'canReset' => $assignment->attempt && $assignment->security_reset_count < ExamResetAllowance::LIMIT
-                && $assignment->examSession->status !== SessionStatus::Closed && now()->lt($assignment->examSession->ends_at)
-                && in_array($request->user()->role, [UserRole::SuperAdmin, UserRole::Committee, UserRole::Principal], true),
+            'canRestart' => $canUseReset && $assignment->examSession->status !== SessionStatus::Closed
+                && now()->lt($assignment->examSession->ends_at),
+            'canResetViolations' => $canUseReset && $attempt->status === AttemptStatus::InProgress
+                && $attempt->security_enabled && $attempt->violation_count >= ExamSecurityService::LIMIT
+                && ! app(ExamAttemptService::class)->isExpired($attempt->setRelation('assignment', $assignment)),
         ])->header('Cache-Control', 'private, no-store');
     }
 
@@ -246,10 +253,10 @@ class ExamOperationsController extends Controller
                 'students.full_name as participant_name', 'school_classes.name as class_name', 'subjects.name as subject_name',
                 'exam_assignments.status', 'activity_attempt.status as attempt_status', 'activity_attempt.last_seen_at',
                 'activity_attempt.score', 'activity_attempt.grading_status', 'activity_attempt.violation_count',
-                'activity_attempt.security_locked_at',
+                'activity_attempt.security_locked_at', 'activity_attempt.security_enabled',
             ])
             ->withCasts(['attempt_status' => AttemptStatus::class, 'last_seen_at' => 'datetime', 'score' => 'decimal:2',
-                'session_status' => SessionStatus::class, 'session_ends_at' => 'datetime'])
+                'session_status' => SessionStatus::class, 'session_ends_at' => 'datetime', 'security_enabled' => 'boolean'])
             ->orderByRaw('CASE WHEN activity_attempt.id IS NULL THEN 1 ELSE 0 END')
             ->orderByRaw('COALESCE(activity_attempt.submitted_at, activity_attempt.last_seen_at, activity_attempt.started_at) DESC')
             ->orderBy('exam_assignments.id');
@@ -496,8 +503,12 @@ class ExamOperationsController extends Controller
     {
         $validated = $request->validate([
             'reason' => ['required', 'string', 'min:5', 'max:1000'],
+            'lock_version' => ['sometimes', 'required', 'integer', 'min:0'],
         ]);
-        $security->resetViolations($attempt, $request->user(), $validated['reason']);
+        $security->resetViolations(
+            $attempt, $request->user(), $validated['reason'],
+            isset($validated['lock_version']) ? (int) $validated['lock_version'] : null,
+        );
 
         return back()->with('status', 'Hitungan pelanggaran direset ke 0. Jawaban, waktu, dan riwayat pengawasan tetap dipertahankan.');
     }
@@ -513,6 +524,7 @@ class ExamOperationsController extends Controller
         $locked = ExamAttempt::query()
             ->where('status', AttemptStatus::InProgress)
             ->where('security_enabled', true)
+            ->where('violation_count', '>=', ExamSecurityService::LIMIT)
             ->whereNotNull('security_locked_at')
             ->whereHas('assignment', fn (Builder $query) => $this->filterRosterSearch($query->visibleInRoster(), $filters['activity_q'] ?? null)
                 ->whereIn('exam_session_id', $sessions->select('id')))
@@ -530,7 +542,7 @@ class ExamOperationsController extends Controller
         }
 
         $message = $locked->isEmpty()
-            ? 'Tidak ada peserta terkunci pada sesi berjalan sesuai filter.'
+            ? 'Tidak ada peserta terkunci dengan '.ExamSecurityService::LIMIT.' pelanggaran pada sesi berjalan sesuai filter.'
             : $reset.' peserta berhasil direset. '.($locked->count() - $reset).' dilewati karena status berubah, waktu habis, atau batas pemulihan tercapai.';
 
         return redirect()->to(route('operations.index', $filters).'#aktivitas-pengerjaan')->with('activity_reset_status', $message);

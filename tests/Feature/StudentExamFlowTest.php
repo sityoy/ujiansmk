@@ -689,9 +689,15 @@ class StudentExamFlowTest extends TestCase
         $this->lockAttempt($student, $attempt);
         $admin = User::factory()->create(['role' => UserRole::SuperAdmin]);
 
-        $this->actingAs($admin)->post(route('operations.attempts.reset-violations', $attempt), [
-            'reason' => 'Gangguan perangkat siswa sudah diverifikasi.',
-        ])->assertSessionHasNoErrors()->assertSessionHas('status');
+        $payload = ['reason' => 'Gangguan perangkat siswa sudah diverifikasi.', 'lock_version' => $attempt->fresh()->security_lock_version];
+        $history = route('operations.activity.history', $assignment);
+        $this->actingAs($admin)->get($history)->assertOk()->assertSee('Reset Pelanggaran & Lanjut')
+            ->assertSee('Reset & Ulang')->assertSee('Sisa jatah reset')->assertSee('2/2');
+        $this->from($history)->post(route('operations.attempts.reset-violations', $attempt), $payload)
+            ->assertRedirect($history)->assertSessionHasNoErrors()->assertSessionHas('status');
+        $this->post(route('operations.attempts.reset-violations', $attempt), $payload)->assertSessionHasErrors('security');
+        $this->get($history)->assertOk()->assertDontSee('Reset Pelanggaran & Lanjut')
+            ->assertSee('Reset & Ulang')->assertSee('1/2');
 
         $attempt->refresh();
         $this->assertSame(0, (int) $attempt->violation_count);
@@ -709,7 +715,7 @@ class StudentExamFlowTest extends TestCase
         $this->securityEvent($student, $attempt)->assertJson(['violations' => 1, 'locked' => false]);
     }
 
-    public function test_committee_can_reset_a_warning_but_proctor_cannot_reset_violations(): void
+    public function test_two_violations_are_required_and_proctor_cannot_reset_violations(): void
     {
         [$student, $assignment] = $this->makeExam();
         $attempt = $this->startAttempt($assignment);
@@ -721,9 +727,10 @@ class StudentExamFlowTest extends TestCase
 
         $committee = User::factory()->create(['role' => UserRole::Committee]);
         $this->actingAs($committee)->post($url, ['reason' => 'Perangkat sudah diperiksa.'])
-            ->assertSessionHasNoErrors();
-        $this->assertSame(0, (int) $attempt->fresh()->violation_count);
-        $this->assertSame(1, (int) $attempt->fresh()->security_lock_version);
+            ->assertSessionHasErrors('security');
+        $this->assertSame(1, (int) $attempt->fresh()->violation_count);
+        $this->assertSame(0, (int) $attempt->fresh()->security_lock_version);
+        $this->assertSame(0, (int) $assignment->fresh()->security_reset_count);
     }
 
     public function test_bulk_reset_unlocks_only_eligible_participants_in_the_filtered_class_and_keeps_their_answers(): void
@@ -755,7 +762,7 @@ class StudentExamFlowTest extends TestCase
             $record->update(['violation_count' => 2, 'security_locked_at' => now(), 'security_lock_version' => 1]);
         }
         $limited->assignment->forceFill(['security_reset_count' => 2])->save();
-        $warning->update(['violation_count' => 1]);
+        $warning->update(['violation_count' => 1, 'security_locked_at' => now(), 'security_lock_version' => 1]);
 
         $filters = ['date' => now()->toDateString(), 'activity_class_id' => $component->school_class_id];
         $index = route('operations.index', $filters);
@@ -768,7 +775,7 @@ class StudentExamFlowTest extends TestCase
         $committee = User::factory()->create(['role' => UserRole::Committee]);
         $this->actingAs($committee)->get($index)->assertOk()->assertSee('Reset Semua yang Terkunci')
             ->assertViewHas('classTotals', fn ($totals) => $totals['total'] === 4
-                && $totals['in_progress'] === 4 && $totals['locked'] === 3);
+                && $totals['in_progress'] === 4 && $totals['locked'] === 4);
         $this->from($index)->post($url, ['reason' => ''])->assertSessionHasErrors('reason', null, 'activityReset');
         $this->post($url, ['reason' => $reason])
             ->assertRedirect($index.'#aktivitas-pengerjaan')->assertSessionHasNoErrors()
@@ -808,17 +815,30 @@ class StudentExamFlowTest extends TestCase
         $this->assertSame(1, (int) $attempt->fresh()->violation_count);
     }
 
-    public function test_only_admin_and_committee_see_the_reset_control(): void
+    public function test_reset_options_and_remaining_allowance_appear_for_eligible_staff(): void
     {
         [$student, $assignment] = $this->makeExam();
         $attempt = $this->startAttempt($assignment);
         $this->securityEvent($student, $attempt)->assertJson(['violations' => 1]);
-        $route = route('operations.sessions.show', $assignment->examSession);
+        $sessionUrl = route('operations.sessions.show', $assignment->examSession);
+        $activityUrl = route('operations.index');
+
+        $committee = User::factory()->create(['role' => UserRole::Committee]);
+        $this->actingAs($committee)->get($sessionUrl)->assertOk()->assertDontSee('Reset pelanggaran ke 0');
+        $this->get($activityUrl)->assertOk()->assertDontSee('Reset Pelanggaran & Lanjut')
+            ->assertSee('Reset & Ulang')->assertSee('Sisa jatah reset 2/2');
+
+        $this->travel(4)->seconds();
+        $this->securityEvent($student, $attempt)->assertJson(['violations' => 2, 'locked' => true]);
+        $this->actingAs($committee)->get($sessionUrl)->assertOk()->assertSee('Reset pelanggaran ke 0');
+        $this->get($activityUrl)->assertOk()->assertSee('Reset Pelanggaran & Lanjut')->assertSee('Reset & Ulang');
+        $activity = $this->getJson(route('operations.activity'))->assertOk()->json('html');
+        $this->assertStringContainsString('#reset-pelanggaran', $activity);
+        $this->assertStringContainsString('Sisa jatah reset 2/2', $activity);
 
         $proctor = User::factory()->create(['role' => UserRole::Proctor]);
-        $this->actingAs($proctor)->get($route)->assertOk()->assertDontSee('Reset pelanggaran ke 0');
-        $committee = User::factory()->create(['role' => UserRole::Committee]);
-        $this->actingAs($committee)->get($route)->assertOk()->assertSee('Reset pelanggaran ke 0');
+        $this->actingAs($proctor)->get($sessionUrl)->assertOk()->assertDontSee('Reset pelanggaran ke 0');
+        $this->get($activityUrl)->assertOk()->assertDontSee('Reset Pelanggaran & Lanjut')->assertDontSee('Reset & Ulang');
     }
 
     public function test_ats_accepts_only_short_answer_and_essay_questions(): void
@@ -1082,7 +1102,7 @@ class StudentExamFlowTest extends TestCase
         $deadline = app(ExamAttemptService::class)->deadline($attempt)->toIso8601String();
         foreach ([UserRole::SuperAdmin, UserRole::Principal] as $index => $role) {
             $this->travel(4)->seconds();
-            $this->securityEvent($student, $attempt)->assertJson(['violations' => 1]);
+            $this->lockAttempt($student, $attempt);
             $actor = User::factory()->create(['role' => $role]);
             $this->actingAs($actor)->post(route('operations.attempts.reset-violations', $attempt), ['reason' => 'Gangguan perangkat telah diperiksa.'])
                 ->assertSessionHasNoErrors();
@@ -1110,7 +1130,7 @@ class StudentExamFlowTest extends TestCase
         $this->actingAs($principal)->post(route('operations.assignments.reset-attempt', $assignment), ['reason' => 'Perangkat diperiksa dan ujian perlu dimulai ulang.'])->assertSessionHasNoErrors();
         $newAttempt = $this->startAttempt($assignment->fresh());
         $this->assertSame(1, $assignment->fresh()->security_reset_count);
-        $this->securityEvent($student, $newAttempt)->assertOk();
+        $this->lockAttempt($student, $newAttempt);
         $admin = User::factory()->create(['role' => UserRole::SuperAdmin]);
         $this->actingAs($admin)->post(route('operations.attempts.reset-violations', $newAttempt), ['reason' => 'Pemeriksaan gangguan kedua selesai.'])->assertSessionHasNoErrors();
         $this->post(route('operations.assignments.reset-attempt', $assignment), ['reason' => 'Mencoba mengulang setelah jatah habis.'])->assertSessionHasErrors('security');
@@ -1175,7 +1195,7 @@ class StudentExamFlowTest extends TestCase
     {
         [$student, $assignment] = $this->makeExam();
         $attempt = $this->startAttempt($assignment);
-        $this->securityEvent($student, $attempt)->assertJson(['violations' => 1]);
+        $this->lockAttempt($student, $attempt);
         $admin = User::factory()->create(['role' => UserRole::SuperAdmin]);
         $this->actingAs($admin)->post(route('operations.attempts.reset-violations', $attempt), ['reason' => 'Perangkat telah diperiksa oleh panitia.'])->assertSessionHasNoErrors();
         $this->securityEvent($student, $attempt)->assertJson(['violations' => 1]);

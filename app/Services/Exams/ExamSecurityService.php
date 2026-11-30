@@ -134,9 +134,9 @@ class ExamSecurityService
                     'security' => 'Waktu ujian sudah habis. Pelanggaran tidak dapat direset.',
                 ]);
             }
-            if ($attempt->violation_count < 1 && ! $attempt->security_locked_at) {
+            if ($attempt->violation_count < self::LIMIT) {
                 throw ValidationException::withMessages([
-                    'security' => 'Peserta ini tidak memiliki pelanggaran yang perlu direset.',
+                    'security' => 'Reset pelanggaran tersedia setelah peserta mencapai '.self::LIMIT.' pelanggaran.',
                 ]);
             }
 
