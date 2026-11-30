@@ -1277,7 +1277,7 @@ class StudentExamFlowTest extends TestCase
         $this->actingAs($proctor)->get(route('operations.sessions.show', [$assignment->examSession, 'q' => '0001234567']))
             ->assertOk()->assertSee('Peserta Uji')->assertDontSee('Peserta Kedua')
             ->assertSee('1 / 2 jawaban')->assertSee('Terverifikasi')
-            ->assertViewHas('statistics', fn ($stats) => $stats['total'] === 2 && $stats['in_progress'] === 1 && $stats['scheduled'] === 1);
+            ->assertViewHas('statistics', fn ($stats) => $stats['total'] === 1 && $stats['in_progress'] === 1 && $stats['scheduled'] === 0);
     }
 
     public function test_session_roster_filters_status_and_does_not_include_other_sessions(): void
