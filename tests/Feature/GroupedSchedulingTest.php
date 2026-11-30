@@ -161,6 +161,87 @@ class GroupedSchedulingTest extends TestCase
             ->get(route('operations.activity.recap'))->assertForbidden();
     }
 
+    public function test_shared_participant_monitor_filters_published_sessions_and_exposes_only_status(): void
+    {
+        [$components, $campus] = $this->makeComponents();
+        $year = $components[0]->assessmentPeriod->academicYear;
+        $otherYear = AcademicYear::create([
+            'name' => '2027/2028', 'starts_on' => '2027-07-01', 'ends_on' => '2028-06-30', 'is_active' => false,
+        ]);
+
+        foreach (range(1, 33) as $number) {
+            Student::create([
+                'school_class_id' => $components[0]->school_class_id,
+                'student_number' => 'PRIVATE-NIS-'.$number,
+                'nisn' => (string) (1000000000 + $number),
+                'full_name' => sprintf('Peserta Bersama %02d', $number),
+                'is_active' => true,
+            ]);
+        }
+
+        $this->post(route('scheduling.sessions.store'), $this->scheduleData($components[0], $campus))
+            ->assertSessionHasNoErrors();
+        $session = $components[0]->examSessions()->sole();
+        $assignment = $session->assignments()->whereHas('student', fn ($students) => $students->where('full_name', 'Peserta Bersama 33'))->sole();
+        ExamAttempt::create([
+            'exam_assignment_id' => $assignment->id,
+            'status' => AttemptStatus::Submitted,
+            'score' => 98.73,
+            'started_at' => now(),
+            'device_session_hash' => str_repeat('a', 64),
+            'violation_count' => 3,
+        ]);
+
+        $otherSubject = Subject::create(['code' => 'PB-INF', 'name' => 'Informatika Bersama', 'is_active' => true]);
+        $otherComponent = $components[3]->replicate()->fill(['subject_id' => $otherSubject->id]);
+        $otherComponent->save();
+        $this->post(route('scheduling.sessions.store'), [
+            ...$this->scheduleData($otherComponent, $campus),
+            'scope' => 'class', 'starts_at' => '2026-11-12 08:00:00',
+        ])->assertSessionHasNoErrors();
+
+        $draftSubject = Subject::create(['code' => 'PB-DRAFT', 'name' => 'Mapel Draf Rahasia', 'is_active' => true]);
+        $draft = $components[4]->replicate()->fill(['subject_id' => $draftSubject->id]);
+        $draft->save();
+        $this->post(route('scheduling.sessions.store'), [
+            ...$this->scheduleData($draft, $campus),
+            'scope' => 'class', 'status' => 'draft',
+        ])->assertSessionHasNoErrors();
+
+        $this->post(route('operations.participant-monitor-links.store'))
+            ->assertRedirect(route('operations.index').'#tautan-pemantauan')
+            ->assertSessionHas('participantMonitorLink.year', $year->name);
+        $link = session('participantMonitorLink.url');
+
+        $this->actingAs($components[0]->teacher)
+            ->get(route('operations.index'))->assertOk()->assertDontSee('Buat Tautan');
+        $this->post(route('operations.participant-monitor-links.store'))->assertForbidden();
+        auth()->logout();
+
+        $this->get(route('participant-monitor.show', $year))->assertForbidden();
+        $this->get($link)
+            ->assertOk()->assertHeader('Cache-Control', 'no-store, private')
+            ->assertHeader('Referrer-Policy', 'no-referrer')
+            ->assertHeader('X-Robots-Tag', 'noindex, nofollow')
+            ->assertSee('Informatika Bersama')->assertSee('Berikutnya')->assertDontSee('Mapel Draf Rahasia')
+            ->assertViewHas('participants', fn ($rows) => $rows->total() === 37 && $rows->count() === 30);
+
+        $next = $this->get($link.'&page=2')->assertOk()->assertSee('Peserta Bersama 33');
+        $previous = $next->viewData('participants')->previousPageUrl();
+        $this->get($previous)->assertOk();
+
+        $this->get($link.'&subject_id='.$components[0]->subject_id.'&class_id='.$components[0]->school_class_id.'&q=Peserta%20Bersama%2033&date=2026-11-11')
+            ->assertOk()->assertSee('Peserta Bersama 33')->assertSee('Dikumpulkan')
+            ->assertDontSee('98.73')->assertDontSee('PRIVATE-NIS-33')->assertDontSee('1000000033')->assertDontSee('Insiden')
+            ->assertViewHas('participants', fn ($rows) => $rows->total() === 1 && !isset($rows->first()->score));
+        $this->get($link.'&subject_id='.$otherSubject->id.'&date=2026-11-11')
+            ->assertOk()->assertSee('Tidak ada peserta sesuai filter.');
+        $this->get($link.'&date=invalid')->assertStatus(422);
+        $this->get(str_replace('/pemantauan-peserta/'.$year->id, '/pemantauan-peserta/'.$otherYear->id, $link))->assertForbidden();
+        $this->travel(8)->days();
+        $this->get($link)->assertForbidden();
+    }
+
     public function test_schedule_covers_one_grade_across_teachers_and_keeps_class_rosters(): void
     {
         [$components, $campus] = $this->makeComponents();

@@ -179,6 +179,56 @@
         <div class="mt-5">{{ $trialExams->links() }}</div>
     </section>
 
+    @if (in_array(auth()->user()->role->value, ['super_admin', 'committee', 'principal'], true))
+        <section id="tautan-pemantauan" class="mt-6 scroll-mt-24 rounded-3xl border border-white/10 bg-white/[0.035] p-5">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                    <h2 class="text-lg font-semibold text-white">Tautan pemantauan peserta</h2>
+                    <p class="mt-1 text-sm text-slate-400">Bagikan status pengerjaan ujian tanpa nilai. Tautan dapat dibuka tanpa login selama tujuh hari.</p>
+                </div>
+                <form method="POST" action="{{ route('operations.participant-monitor-links.store') }}" class="flex flex-wrap items-end gap-2">
+                    @csrf
+                    <label class="text-xs text-slate-400">Tahun ajaran
+                        <select name="academic_year_id" class="mt-1 block rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-sm text-slate-200">
+                            <option value="">Tahun ajaran aktif</option>
+                            @foreach ($academicYears as $year)
+                                <option value="{{ $year->id }}" @selected((int) ($filters['academic_year_id'] ?? 0) === $year->id)>{{ $year->name }}</option>
+                            @endforeach
+                        </select>
+                    </label>
+                    <button type="submit" class="rounded-xl bg-cyan-400 px-3 py-2 text-sm font-semibold text-slate-950">Buat Tautan</button>
+                </form>
+            </div>
+            @if ($monitorLink = session('participantMonitorLink'))
+                <div class="mt-4 space-y-2 rounded-xl border border-cyan-400/30 p-4">
+                    <label for="participant-monitor-link" class="block text-sm text-slate-300">Tautan {{ $monitorLink['year'] }} · Berlaku sampai {{ $monitorLink['expires'] }}</label>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <input id="participant-monitor-link" type="url" readonly value="{{ $monitorLink['url'] }}" onclick="this.select()"
+                            class="w-full min-w-0 flex-1 rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-sm text-slate-200">
+                        <button id="copy-participant-monitor-link" type="button" class="rounded-xl border border-cyan-400/30 px-3 py-2 text-sm font-semibold text-cyan-200">Salin Tautan</button>
+                        <a href="{{ $monitorLink['url'] }}" target="_blank" rel="noopener noreferrer"
+                            class="rounded-xl border border-cyan-400/30 px-3 py-2 text-sm font-semibold text-cyan-200">Buka Pemantauan</a>
+                    </div>
+                    <p id="participant-monitor-copy-status" role="status" class="text-xs text-slate-400"></p>
+                </div>
+                <script>
+                    document.getElementById('copy-participant-monitor-link').addEventListener('click', async () => {
+                        const input = document.getElementById('participant-monitor-link');
+                        const status = document.getElementById('participant-monitor-copy-status');
+                        try {
+                            await navigator.clipboard.writeText(input.value);
+                            status.textContent = 'Tautan disalin.';
+                        } catch {
+                            input.focus();
+                            input.select();
+                            status.textContent = 'Tautan dipilih. Gunakan menu Salin.';
+                        }
+                    });
+                </script>
+            @endif
+        </section>
+    @endif
+
     <section id="aktivitas-pengerjaan" class="mt-6 scroll-mt-24 overflow-hidden rounded-3xl border border-white/10 bg-white/[0.035]">
         <div class="border-b border-white/10 p-6">
             <div class="flex flex-wrap items-start justify-between gap-4">
