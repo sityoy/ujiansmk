@@ -4,7 +4,6 @@ set -Eeuo pipefail
 
 app_dir="${UJIANSMK_APP_DIR:-/var/www/ujiansmk}"
 reset_release=ae112ca266ed58f9f32f89e38806c68f33c52368
-monitoring_base=b6228a05513c1d18e673aaca971d24bc7f7ecd76
 reset_route=operations.activity.reset-locked
 
 cd "$app_dir"
@@ -30,20 +29,32 @@ done
 git fetch origin "$target"
 current="$(git rev-parse HEAD)"
 printf 'Versi VPS: %s\n' "$current"
-git merge-base --is-ancestor "$monitoring_base" "$current" &&
-    git merge-base --is-ancestor "$current" "$target" &&
-    git merge-base --is-ancestor "$reset_release" "$target" ||
-    fail 'Versi VPS belum kompatibel dengan jalur update ini. Checkout belum diubah.'
+git merge-base --is-ancestor "$reset_release" "$target" ||
+    fail 'Rilis tidak memuat reset massal. Checkout belum diubah.'
+
+candidate="$target"
+needs_merge=false
+if git merge-base --is-ancestor "$target" "$current"; then
+    candidate="$current"
+elif ! git merge-base --is-ancestor "$current" "$target"; then
+    if ! merge_result="$(git merge-tree --write-tree "$current" "$target" 2>&1)"; then
+        printf '%s\n' "$merge_result" >&2
+        fail 'Penggabungan rilis dengan commit lokal tidak berhasil. Checkout belum diubah.'
+    fi
+    candidate="${merge_result%%$'\n'*}"
+    git cat-file -e "$candidate^{tree}"
+    needs_merge=true
+fi
 
 stage="$(mktemp -d)"
 cache_stage=''
 trap 'rm -rf -- "$stage"; if [[ -n "$cache_stage" ]]; then rm -rf -- "$cache_stage"; fi' EXIT
 
-git diff --name-only --no-renames "$current" "$target" > "$stage/files"
+git diff --name-only --no-renames "$current" "$candidate" > "$stage/files"
 while IFS= read -r file; do
     case "$file" in
         app/Http/Controllers/ExamOperationsController.php|app/Services/Exams/ExamSecurityService.php|app/Support/TablePagination.php|routes/web.php)
-            git show "$target:$file" | php -l
+            git show "$candidate:$file" | php -l
             ;;
         public/js/participant-polling.js|resources/views/operations/activity-table.blade.php|resources/views/operations/index.blade.php|resources/views/pagination/data.blade.php|scripts/deploy-live-reset.sh|tests/Browser/participant-polling.test.mjs|tests/Feature/GroupedSchedulingTest.php|tests/Feature/StudentExamFlowTest.php)
             ;;
@@ -78,7 +89,12 @@ verify_route() {
     ' "$reset_route"
 }
 
-git merge --ff-only --no-overwrite-ignore "$target"
+[[ "$(git rev-parse HEAD)" = "$current" && -z "$(git status --porcelain --untracked-files=no)" ]] ||
+    fail 'Checkout berubah selama persiapan. Jalankan ulang perintah.'
+if $needs_merge; then
+    candidate="$(git commit-tree "$candidate" -p "$current" -p "$target" -m 'Gabungkan rilis reset massal untuk CBT aktif')"
+fi
+git merge --ff-only --no-overwrite-ignore "$candidate"
 
 if [[ -n "$cache_stage" ]]; then
     next_cache="$cache_stage/routes.php"
