@@ -297,6 +297,72 @@ class GroupedSchedulingTest extends TestCase
         $this->get($link)->assertForbidden();
     }
 
+    public function test_session_navigation_switches_days_subjects_and_grade_rosters_without_crossing_access(): void
+    {
+        [$components, $campus] = $this->makeComponents();
+        foreach ($components->take(4) as $component) {
+            $this->post(route('scheduling.sessions.store'), [
+                ...$this->scheduleData($component, $campus), 'scope' => 'class',
+            ])->assertSessionHasNoErrors();
+        }
+        $followingShift = $components[0]->examSessions()->sole()->replicate()->fill([
+            'starts_at' => '2026-11-11 11:00:00', 'ends_at' => '2026-11-11 12:15:00',
+        ]);
+        $followingShift->save();
+        $shiftStudent = Student::create([
+            'school_class_id' => $components[0]->school_class_id,
+            'student_number' => 'SHIFT',
+            'full_name' => 'Peserta Jam Berikutnya',
+            'is_active' => true,
+        ]);
+        $followingShift->assignments()->save($components[0]->examSessions()->first()->assignments()->sole()
+            ->replicate()->fill(['student_id' => $shiftStudent->id]));
+
+        $subject = Subject::create(['code' => 'INF-RKP', 'name' => 'Informatika Kompetensi', 'is_active' => true]);
+        $other = $components[1]->replicate()->fill(['subject_id' => $subject->id]);
+        $other->save();
+        $this->post(route('scheduling.sessions.store'), [
+            ...$this->scheduleData($other, $campus), 'scope' => 'class', 'starts_at' => '2026-11-12 09:00:00',
+        ])->assertSessionHasNoErrors();
+        $otherSession = $other->examSessions()->sole();
+        $session = $components[0]->examSessions()->orderBy('starts_at')->firstOrFail();
+        $peer = $components[1]->examSessions()->sole();
+        $restricted = $components[2]->examSessions()->sole();
+
+        $this->assertFalse($session->scheduleGroup()->whereKey($peer->id)->exists());
+        $this->get(route('operations.sessions.show', $session))->assertOk()
+            ->assertSee('Pindah Sesi Ujian')->assertSee('Semua Kelas X')->assertSee('Semua Kelas XI')
+            ->assertSee('Kamis, 12 November 2026')->assertDontSee('Informatika Kompetensi')
+            ->assertSee(route('operations.sessions.show', [$peer]).'#sesi-terpilih');
+        $this->get(route('operations.sessions.show', [$session, 'schedule_date' => '2026-11-12', 'schedule_subject' => 'inf-rkp', 'schedule_grade' => 10]))
+            ->assertOk()->assertSee('Informatika Kompetensi')
+            ->assertSee(route('operations.sessions.show', [$otherSession, 'schedule_date' => '2026-11-12', 'schedule_grade' => 10, 'schedule_subject' => 'inf-rkp']).'#sesi-terpilih')
+            ->assertViewHas('scheduleNavigator', fn ($navigation) => $navigation['groups']->count() === 1);
+        $this->get(route('operations.sessions.show', [$session, 'schedule_subject' => 'tidak ada']))
+            ->assertOk()->assertSee('Tidak ada jadwal ujian sesuai filter di periode ini.');
+
+        $grade = ['class' => 'grade'];
+        $this->get(route('operations.sessions.show', [$session, ...$grade]))->assertOk()
+            ->assertSee('Administrasi Pajak · Semua Kelas X')->assertSee('Peserta X-2')->assertSee('Peserta X-3')
+            ->assertDontSee('Peserta XI-1')->assertDontSee('Peserta Jam Berikutnya')
+            ->assertViewHas('statistics', fn ($counts) => $counts['total'] === 3);
+        $this->get(route('operations.sessions.recap', [$session, ...$grade]))->assertOk()
+            ->assertSee('Administrasi Pajak · Semua Kelas X')->assertViewHas('classTotals', fn ($counts) => $counts['total'] === 3);
+        $shiftAssignment = $followingShift->assignments()->sole();
+        $visibleAssignment = $peer->assignments()->sole();
+        $this->getJson(route('operations.sessions.progress', [$session, ...$grade, 'assignment_ids' => [$visibleAssignment->id, $shiftAssignment->id]]))
+            ->assertOk()->assertJsonPath('statistics.total', 3)
+            ->assertJsonPath('participants.'.$visibleAssignment->id.'.status', 'scheduled')
+            ->assertJsonMissingPath('participants.'.$shiftAssignment->id);
+
+        $this->actingAs($components[0]->teacher);
+        $this->get(route('operations.sessions.show', [$session, ...$grade]))->assertOk()
+            ->assertSee('Peserta X-2')->assertDontSee('Peserta X-3')
+            ->assertDontSee(route('operations.sessions.show', $restricted).'#sesi-terpilih')
+            ->assertViewHas('statistics', fn ($counts) => $counts['total'] === 2);
+        $this->get(route('operations.sessions.show', $restricted))->assertForbidden();
+    }
+
     public function test_schedule_covers_one_grade_across_teachers_and_keeps_class_rosters(): void
     {
         [$components, $campus] = $this->makeComponents();

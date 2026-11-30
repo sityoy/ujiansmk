@@ -27,6 +27,8 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Arr;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -94,7 +96,7 @@ class ExamOperationsController extends Controller
             ]),
             'activityClasses' => $classSessions->pluck('assessmentSubject.schoolClass')->unique('id')->sortBy('name', SORT_NATURAL),
             'activitySubjects' => $subjectSessions->pluck('assessmentSubject.subject')->unique('id')->sortBy('name', SORT_NATURAL),
-            'activityGradeLabel' => $this->activityGradeLabel(...),
+            'activityGradeLabel' => $this->gradeLabel(...),
             'trialExams' => TrialExam::query()
                 ->visibleToMonitor($request->user())
                 ->with(['questionBank.subject'])
@@ -144,7 +146,7 @@ class ExamOperationsController extends Controller
             'title' => 'Rekap Aktivitas Pengerjaan',
             'subtitle' => implode(' · ', [
                 isset($filters['activity_class_id']) ? ($classRecap->first()['name'] ?? 'Kelas yang dipilih')
-                    : (isset($filters['activity_grade_level']) ? 'Semua Kelas '.$this->activityGradeLabel((int) $filters['activity_grade_level']) : 'Semua kelas'),
+                    : (isset($filters['activity_grade_level']) ? 'Semua Kelas '.$this->gradeLabel((int) $filters['activity_grade_level']) : 'Semua kelas'),
                 isset($filters['activity_subject_id']) ? ($sessions->with('assessmentSubject.subject')->first()?->assessmentSubject->subject->name ?? 'Mapel yang dipilih') : 'Semua mapel',
             ]),
             'scope' => $scope,
@@ -242,7 +244,7 @@ class ExamOperationsController extends Controller
                 ->whereHas('assessmentSubject', fn (Builder $subject) => $subject->where('subject_id', $subjectId)));
     }
 
-    private function activityGradeLabel(int $grade): string
+    private function gradeLabel(int $grade): string
     {
         return match ($grade) {
             10 => 'X',
@@ -299,9 +301,11 @@ class ExamOperationsController extends Controller
         $examSession->load(['assessmentSubject.assessmentPeriod.academicYear',
             'assessmentSubject.subject', 'assessmentSubject.schoolClass', 'campus']);
         $examSession->assessmentSubject->loadCount('questions');
-        $allClasses = ($filters['class'] ?? null) === 'all';
-        $sessions = $allClasses ? $this->monitorSessions($request, $examSession) : ExamSession::query()->whereKey($examSession->id);
+        $scope = $filters['class'] ?? null;
+        $allClasses = $scope !== null;
+        $sessions = $this->monitorSessions($request, $examSession, $scope);
         $classRecap = $this->classRecap($sessions);
+        $statuses = (clone $sessions)->toBase()->distinct()->pluck('exam_sessions.status');
         $participants = $this->withMonitorAttendance($this->filteredSessionRoster($sessions, $filters))->with([
             'student', 'examSession', 'assessmentSubject.schoolClass',
             'assessmentSubject' => fn ($query) => $query->withCount('questions'),
@@ -311,7 +315,10 @@ class ExamOperationsController extends Controller
             ->orderBy('id')->paginateForDisplay()->withQueryString();
 
         return view('operations.show', [
-            'relatedSessions' => $this->monitorSessions($request, $examSession)->with('assessmentSubject.schoolClass')->get(),
+            'scheduleNavigator' => $this->scheduleNavigator($request, $examSession, $filters),
+            'sessionLive' => $statuses->contains(fn (string $status) => $status !== SessionStatus::Closed->value),
+            'sessionStatusLabel' => $statuses->count() > 1 ? 'Status berbeda per rombel' : self::SESSION_LABELS[$examSession->status->value],
+            'classScopeLabel' => $this->sessionClassLabel($examSession, $scope),
             'allClasses' => $allClasses,
             'session' => $examSession, 'participants' => $participants,
             'statistics' => $this->recapTotals($classRecap), 'classRecap' => $classRecap,
@@ -319,7 +326,6 @@ class ExamOperationsController extends Controller
             'statusLabels' => array_diff_key(self::PARTICIPANT_LABELS, ['started' => true, 'completed' => true]),
             'participantLabels' => self::PARTICIPANT_LABELS,
             'checkinLabels' => self::CHECKIN_LABELS,
-            'sessionLabels' => self::SESSION_LABELS,
         ]);
     }
 
@@ -331,8 +337,8 @@ class ExamOperationsController extends Controller
             'assessmentSubject.subject', 'assessmentSubject.schoolClass']);
         $component = $examSession->assessmentSubject;
         $subject = $component->subject->name;
-        $allClasses = ($filters['class'] ?? null) === 'all';
-        $sessions = $allClasses ? $this->monitorSessions($request, $examSession) : ExamSession::query()->whereKey($examSession->id);
+        $scope = $filters['class'] ?? null;
+        $sessions = $this->monitorSessions($request, $examSession, $scope);
         $participants = $this->withMonitorAttendance($this->filteredSessionRoster($sessions, $filters))->with([
             'student', 'examSession', 'assessmentSubject.schoolClass', 'assessmentSubject.subject',
             'assessmentSubject' => fn ($query) => $query->withCount('questions'),
@@ -342,7 +348,7 @@ class ExamOperationsController extends Controller
         return $this->reportResponse([
             'isSessionReport' => true,
             'title' => 'Rekap Peserta Sesi Ujian',
-            'subtitle' => $subject.' · '.($allClasses ? 'Semua kelas' : $component->schoolClass->name),
+            'subtitle' => $subject.' · '.($scope === 'all' ? 'Semua kelas' : $this->sessionClassLabel($examSession, $scope)),
             'scope' => [
                 $component->assessmentPeriod->name.' · '.$component->assessmentPeriod->academicYear->name,
                 $examSession->formattedWindow().' · '.$examSession->duration_minutes.' menit',
@@ -350,7 +356,7 @@ class ExamOperationsController extends Controller
                 isset($filters['status']) ? 'Status peserta '.self::PARTICIPANT_LABELS[$filters['status']] : null,
                 isset($filters['q']) ? 'Pencarian peserta “'.$filters['q'].'”' : null,
             ],
-            'filename' => 'rekap-sesi-'.Str::slug($subject).'-'.$examSession->id.($allClasses ? '-semua-kelas' : ''),
+            'filename' => 'rekap-sesi-'.Str::slug($subject).'-'.$examSession->id.($scope ? '-semua-kelas' : ''),
             'backUrl' => route('operations.sessions.show', [$examSession, ...$filters, ...$request->only('page', 'per_page')]).'#peserta-sesi',
             'classRecap' => $this->classRecap($sessions),
             'participants' => $participants,
@@ -377,7 +383,10 @@ class ExamOperationsController extends Controller
     private function sessionFilters(Request $request): array
     {
         return $request->validate([
-            'class' => ['nullable', Rule::in(['all'])],
+            'class' => ['nullable', Rule::in(['all', 'grade'])],
+            'schedule_date' => ['nullable', 'date_format:Y-m-d'],
+            'schedule_grade' => ['nullable', 'integer', 'between:1,12'],
+            'schedule_subject' => ['nullable', 'string', 'max:100'],
             'q' => ['nullable', 'string', 'max:100'],
             'status' => ['nullable', Rule::in(['scheduled', 'in_progress', 'submitted', 'terminated', 'absent', 'cancelled', 'locked'])],
         ]);
@@ -414,14 +423,12 @@ class ExamOperationsController extends Controller
     {
         $this->authorizeSessionAccess($request, $examSession);
         $validated = $request->validate([
-            'class' => ['nullable', Rule::in(['all'])],
+            'class' => ['nullable', Rule::in(['all', 'grade'])],
             'assignment_ids' => ['sometimes', 'array', 'max:50'],
             'assignment_ids.*' => ['integer'],
         ]);
 
-        $sessions = ($validated['class'] ?? null) === 'all'
-            ? $this->monitorSessions($request, $examSession)
-            : ExamSession::query()->whereKey($examSession->id);
+        $sessions = $this->monitorSessions($request, $examSession, $validated['class'] ?? null);
         $classRecap = $this->classRecap($sessions);
         $roster = $this->monitorRoster($sessions);
 
@@ -458,12 +465,85 @@ class ExamOperationsController extends Controller
         ])->header('Cache-Control', 'private, no-store');
     }
 
-    private function monitorSessions(Request $request, ExamSession $session): Builder
+    private function sessionClassLabel(ExamSession $session, ?string $scope): string
     {
-        return $session->scheduleGroup()
-            ->when($request->user()->role === UserRole::Teacher, fn (Builder $query) => $query->whereHas(
-                'assessmentSubject', fn (Builder $subject) => $subject->where('teacher_user_id', $request->user()->id),
-            ));
+        $class = $session->assessmentSubject->schoolClass;
+
+        return match ($scope) {
+            'grade' => 'Semua Kelas '.$this->gradeLabel($class->grade_level),
+            'all' => 'Semua Kelas',
+            default => $class->name,
+        };
+    }
+
+    private function scheduleNavigator(Request $request, ExamSession $session, array $filters): array
+    {
+        $component = $session->assessmentSubject;
+        $periodSessions = $this->permittedSessions($request, ExamSession::query())
+            ->whereHas('assessmentSubject', fn (Builder $query) => $query->where('assessment_period_id', $component->assessment_period_id));
+        $dates = (clone $periodSessions)->reorder()->selectRaw('DATE(starts_at) as schedule_day')
+            ->distinct()->orderBy('schedule_day')->get()->mapWithKeys(
+                fn (ExamSession $row) => [$row->schedule_day => Carbon::parse($row->schedule_day)->locale('id')->isoFormat('dddd, D MMMM YYYY')],
+            );
+        $date = $filters['schedule_date'] ?? $session->scheduleDate();
+
+        $daySessions = $periodSessions->whereDate('exam_sessions.starts_at', $date)
+            ->with(['assessmentSubject.subject', 'assessmentSubject.schoolClass'])
+            ->orderBy('starts_at')->orderBy('id')->get();
+        $gradeLabels = $daySessions->pluck('assessmentSubject.schoolClass.grade_level')->unique()->sort()
+            ->mapWithKeys(fn (int $grade) => [$grade => $this->gradeLabel($grade)]);
+        $selectedGrade = (int) ($filters['schedule_grade'] ?? 0);
+        $search = $filters['schedule_subject'] ?? '';
+        $groups = $daySessions->filter(function (ExamSession $entry) use ($search, $selectedGrade): bool {
+            $subject = $entry->assessmentSubject->subject;
+
+            return (! $selectedGrade || $entry->assessmentSubject->schoolClass->grade_level === $selectedGrade)
+                && ($search === '' || (Str::contains($subject->name, $search, ignoreCase: true) || Str::contains($subject->code, $search, ignoreCase: true)));
+        })->groupBy(fn (ExamSession $entry) => implode('|', [
+            $entry->assessmentSubject->subject_id, $entry->assessmentSubject->schoolClass->grade_level,
+            $entry->getRawOriginal('starts_at'), $entry->getRawOriginal('ends_at'), $entry->duration_minutes, $entry->kind->value,
+        ]));
+
+        return [
+            'date' => $date,
+            'dates' => $dates,
+            'grades' => $gradeLabels,
+            'groups' => $groups,
+            'query' => Arr::only($filters, ['schedule_date', 'schedule_grade', 'schedule_subject']),
+        ];
+    }
+
+    private function monitorSessions(Request $request, ExamSession $session, ?string $scope): Builder
+    {
+        $sessions = match ($scope) {
+            'all' => $session->scheduleGroup(),
+            'grade' => $this->sessionsInGradeSlot($session),
+            default => ExamSession::query()->whereKey($session->id),
+        };
+
+        return $this->permittedSessions($request, $sessions);
+    }
+
+    private function sessionsInGradeSlot(ExamSession $session): Builder
+    {
+        $component = $session->loadMissing('assessmentSubject.schoolClass')->assessmentSubject;
+
+        return ExamSession::query()
+            ->where('exam_sessions.starts_at', $session->getRawOriginal('starts_at'))
+            ->where('exam_sessions.ends_at', $session->getRawOriginal('ends_at'))
+            ->where('exam_sessions.duration_minutes', $session->duration_minutes)
+            ->where('exam_sessions.kind', $session->kind)
+            ->whereHas('assessmentSubject', fn (Builder $subject) => $subject
+                ->where('assessment_period_id', $component->assessment_period_id)
+                ->where('subject_id', $component->subject_id)
+                ->whereHas('schoolClass', fn (Builder $class) => $class->where('grade_level', $component->schoolClass->grade_level)));
+    }
+
+    private function permittedSessions(Request $request, Builder $sessions): Builder
+    {
+        return $sessions->when($request->user()->role === UserRole::Teacher, fn (Builder $query) => $query->whereHas(
+            'assessmentSubject', fn (Builder $subject) => $subject->where('teacher_user_id', $request->user()->id),
+        ));
     }
 
     private function monitorRoster(Builder $sessions): Builder
