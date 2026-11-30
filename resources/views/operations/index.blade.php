@@ -189,7 +189,8 @@
                         class="rounded-xl border px-4 py-2 text-sm {{ $classId === $selectedClassId ? 'border-cyan-400/40 bg-cyan-400/10 text-cyan-300' : 'border-white/10 text-slate-400' }}">{{ $label }}</a>
                 @endforeach
             </nav>
-            @if (in_array(auth()->user()->role->value, ['super_admin', 'committee', 'principal'], true))
+            @if (\Illuminate\Support\Facades\Route::has('operations.activity.reset-locked')
+                && in_array(auth()->user()->role->value, ['super_admin', 'committee', 'principal'], true))
                 @if (session('activity_reset_status'))
                     <p role="status" class="mt-4 rounded-xl border border-cyan-400/30 p-3 text-sm text-cyan-300">{{ session('activity_reset_status') }}</p>
                 @endif
