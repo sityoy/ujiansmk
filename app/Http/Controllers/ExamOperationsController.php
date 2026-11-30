@@ -71,6 +71,14 @@ class ExamOperationsController extends Controller
             })->values();
         $groupedSessions = TablePagination::collection($groups, 'sessions_page');
         $activitySessions = $this->activitySessions($sessions, $filters);
+        $classSessions = $sessionRows->filter(fn (ExamSession $session) => ! isset($filters['activity_date'])
+            || $session->starts_at->toDateString() === $filters['activity_date']);
+        $subjectSessions = $classSessions->filter(function (ExamSession $session) use ($filters): bool {
+            $class = $session->assessmentSubject->schoolClass;
+
+            return (! isset($filters['activity_class_id']) || $class->id === (int) $filters['activity_class_id'])
+                && (! isset($filters['activity_grade_level']) || $class->grade_level === (int) $filters['activity_grade_level']);
+        });
 
         return view('operations.index', [
             'filters' => $filters,
@@ -81,8 +89,12 @@ class ExamOperationsController extends Controller
                 ->orderByDesc('starts_on')->get(),
             'sessions' => $groupedSessions,
             ...$this->activityData($activitySessions, $filters['activity_q'] ?? null),
-            'activityClasses' => $sessionRows->pluck('assessmentSubject.schoolClass')->unique('id')->sortBy('name', SORT_NATURAL),
-            'activitySubjects' => $sessionRows->pluck('assessmentSubject.subject')->unique('id')->sortBy('name', SORT_NATURAL),
+            'activityDates' => $sessionRows->mapWithKeys(fn (ExamSession $session) => [
+                $session->starts_at->toDateString() => $session->starts_at->locale('id')->isoFormat('dddd, D MMMM YYYY'),
+            ]),
+            'activityClasses' => $classSessions->pluck('assessmentSubject.schoolClass')->unique('id')->sortBy('name', SORT_NATURAL),
+            'activitySubjects' => $subjectSessions->pluck('assessmentSubject.subject')->unique('id')->sortBy('name', SORT_NATURAL),
+            'activityGradeLabel' => $this->activityGradeLabel(...),
             'trialExams' => TrialExam::query()
                 ->visibleToMonitor($request->user())
                 ->with(['questionBank.subject'])
@@ -118,19 +130,21 @@ class ExamOperationsController extends Controller
         $sessions = $this->activitySessions($this->indexSessions($request, $filters), $filters);
         $scope = [
             isset($filters['academic_year_id']) ? AcademicYear::find($filters['academic_year_id'])?->name : 'Semua tahun ajaran',
-            $filters['date'] ?? (self::WEEKDAYS[$filters['weekday'] ?? 0] ?? 'Semua hari'),
+            $filters['activity_date'] ?? $filters['date'] ?? (self::WEEKDAYS[$filters['weekday'] ?? 0] ?? 'Semua hari'),
             self::SESSION_LABELS[$filters['status'] ?? ''] ?? 'Semua status sesi',
             isset($filters['session_search']) ? 'Pencarian mapel “'.$filters['session_search'].'”' : null,
             isset($filters['activity_q']) ? 'Pencarian peserta “'.$filters['activity_q'].'”' : null,
         ];
         $classRecap = $this->classRecap($sessions, $filters['activity_q'] ?? null);
-        $participants = $this->activityRoster($sessions, $filters['activity_q'] ?? null)->get();
+        $participants = $this->activityRoster($sessions, $filters['activity_q'] ?? null)
+            ->with(['attempt.securityIncidents' => fn ($query) => $query->orderBy('id')])->get();
 
         return $this->reportResponse([
             'isSessionReport' => false,
             'title' => 'Rekap Aktivitas Pengerjaan',
             'subtitle' => implode(' · ', [
-                isset($filters['activity_class_id']) ? ($classRecap->first()['name'] ?? 'Kelas yang dipilih') : 'Semua kelas',
+                isset($filters['activity_class_id']) ? ($classRecap->first()['name'] ?? 'Kelas yang dipilih')
+                    : (isset($filters['activity_grade_level']) ? 'Semua Kelas '.$this->activityGradeLabel((int) $filters['activity_grade_level']) : 'Semua kelas'),
                 isset($filters['activity_subject_id']) ? ($sessions->with('assessmentSubject.subject')->first()?->assessmentSubject->subject->name ?? 'Mapel yang dipilih') : 'Semua mapel',
             ]),
             'scope' => $scope,
@@ -175,6 +189,8 @@ class ExamOperationsController extends Controller
             'status' => ['nullable', Rule::enum(SessionStatus::class)],
             'session_search' => ['nullable', 'string', 'max:255'],
             'activity_q' => ['nullable', 'string', 'max:100'],
+            'activity_date' => ['nullable', 'date_format:Y-m-d'],
+            'activity_grade_level' => ['nullable', 'integer', 'between:1,12'],
             'activity_class_id' => ['nullable', 'integer', 'min:1'],
             'activity_subject_id' => ['nullable', 'integer', 'min:1'],
             'activity_refresh' => ['nullable', Rule::in(['30', '60'])],
@@ -217,10 +233,23 @@ class ExamOperationsController extends Controller
     private function activitySessions(Builder $sessions, array $filters): Builder
     {
         return (clone $sessions)
+            ->when($filters['activity_date'] ?? null, fn (Builder $query, $date) => $query->whereDate('exam_sessions.starts_at', $date))
+            ->when($filters['activity_grade_level'] ?? null, fn (Builder $query, $grade) => $query
+                ->whereHas('assessmentSubject.schoolClass', fn (Builder $class) => $class->where('grade_level', $grade)))
             ->when($filters['activity_class_id'] ?? null, fn (Builder $query, $classId) => $query
                 ->whereHas('assessmentSubject', fn (Builder $subject) => $subject->where('school_class_id', $classId)))
             ->when($filters['activity_subject_id'] ?? null, fn (Builder $query, $subjectId) => $query
                 ->whereHas('assessmentSubject', fn (Builder $subject) => $subject->where('subject_id', $subjectId)));
+    }
+
+    private function activityGradeLabel(int $grade): string
+    {
+        return match ($grade) {
+            10 => 'X',
+            11 => 'XI',
+            12 => 'XII',
+            default => (string) $grade,
+        };
     }
 
     private function activityData(Builder $sessions, ?string $search): array
@@ -249,14 +278,15 @@ class ExamOperationsController extends Controller
             ->leftJoin('exam_attempts as activity_attempt', 'activity_attempt.exam_assignment_id', '=', 'exam_assignments.id')
             ->select([
                 'exam_assignments.id', 'exam_assignments.security_reset_count',
-                'exam_sessions.status as session_status', 'exam_sessions.ends_at as session_ends_at',
+                'exam_sessions.status as session_status', 'exam_sessions.ends_at as session_ends_at', 'exam_sessions.starts_at as session_starts_at',
                 'students.full_name as participant_name', 'school_classes.name as class_name', 'subjects.name as subject_name',
                 'exam_assignments.status', 'activity_attempt.status as attempt_status', 'activity_attempt.last_seen_at',
                 'activity_attempt.score', 'activity_attempt.grading_status', 'activity_attempt.violation_count',
                 'activity_attempt.security_locked_at', 'activity_attempt.security_enabled',
             ])
             ->withCasts(['attempt_status' => AttemptStatus::class, 'last_seen_at' => 'datetime', 'score' => 'decimal:2',
-                'session_status' => SessionStatus::class, 'session_ends_at' => 'datetime', 'security_enabled' => 'boolean'])
+                'session_status' => SessionStatus::class, 'session_ends_at' => 'datetime',
+                'session_starts_at' => 'datetime', 'security_enabled' => 'boolean'])
             ->orderByRaw('CASE WHEN activity_attempt.id IS NULL THEN 1 ELSE 0 END')
             ->orderByRaw('COALESCE(activity_attempt.submitted_at, activity_attempt.last_seen_at, activity_attempt.started_at) DESC')
             ->orderBy('exam_assignments.id');
@@ -304,9 +334,9 @@ class ExamOperationsController extends Controller
         $allClasses = ($filters['class'] ?? null) === 'all';
         $sessions = $allClasses ? $this->monitorSessions($request, $examSession) : ExamSession::query()->whereKey($examSession->id);
         $participants = $this->withMonitorAttendance($this->filteredSessionRoster($sessions, $filters))->with([
-            'student', 'examSession', 'assessmentSubject.schoolClass',
+            'student', 'examSession', 'assessmentSubject.schoolClass', 'assessmentSubject.subject',
             'assessmentSubject' => fn ($query) => $query->withCount('questions'),
-            'attempt' => fn ($query) => $query->withCount('answers'),
+            'attempt' => fn ($query) => $query->withCount('answers')->with(['securityIncidents' => fn ($events) => $events->orderBy('id')]),
         ])->orderBy('exam_session_id')->orderBy('id')->get();
 
         return $this->reportResponse([
@@ -329,6 +359,11 @@ class ExamOperationsController extends Controller
 
     private function reportResponse(array $data): Response
     {
+        $data['participants']->load(['attemptResets' => fn ($query) => $query
+            ->select('id', 'exam_assignment_id', 'performed_by_user_id', 'reason', 'created_at')
+            ->addSelect('snapshot->security_incidents as archived_incidents')
+            ->withCasts(['archived_incidents' => 'array'])->with('performedBy:id,name')->orderBy('id')]);
+
         return response()->view('operations.recap-report', [
             ...$data,
             'classTotals' => $this->recapTotals($data['classRecap']),

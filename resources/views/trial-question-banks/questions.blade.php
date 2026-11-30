@@ -47,7 +47,7 @@
         @endif
         <div class="mt-4 flex flex-wrap gap-2">
             <a href="{{ route('trial-question-banks.questions.preview', [$bank, 'per_page' => $perPage, 'page' => $questions->currentPage()]) }}" class="inline-flex rounded-xl bg-cyan-400 px-4 py-2.5 text-sm font-semibold text-slate-950">Simulasi tampilan peserta</a>
-            <a href="{{ route('trial-question-banks.questions.pdf', [$bank, 'per_page' => $perPage, 'page' => $questions->currentPage()]) }}" class="inline-flex rounded-xl border border-cyan-400/35 bg-cyan-400/10 px-4 py-2.5 text-sm font-semibold text-cyan-200">Ekspor PDF</a>
+            <a href="{{ route('trial-question-banks.questions.pdf', [$bank, 'per_page' => $perPage, 'page' => $questions->currentPage(), 'kunci' => 1]) }}" class="inline-flex rounded-xl border border-cyan-400/35 bg-cyan-400/10 px-4 py-2.5 text-sm font-semibold text-cyan-200">Ekspor PDF</a>
             @unless ($isLocked)
                 <a href="{{ route('trial-question-banks.questions.pdf-import.form', $bank) }}" class="inline-flex rounded-xl border border-cyan-400/35 bg-cyan-400/10 px-4 py-2.5 text-sm font-semibold text-cyan-200">Impor PDF</a>
             @endunless

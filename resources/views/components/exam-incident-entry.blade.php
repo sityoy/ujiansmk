@@ -4,6 +4,10 @@
     $category = data_get($incident, 'category');
     $details = data_get($incident, 'details', []) ?? [];
     $occurredAt = data_get($incident, 'occurred_at');
+    $date = $occurredAt ? \Illuminate\Support\Carbon::parse($occurredAt) : null;
+    if ($forPrint) {
+        $date?->timezone(\App\Support\ExamSchedule::TIMEZONE);
+    }
     $label = [
         'tab_hidden' => 'Berpindah tab/aplikasi',
         'fullscreen_exit' => 'Keluar layar penuh',
@@ -19,7 +23,7 @@
     ][$category] ?? $category;
 @endphp
 
-{{ $occurredAt ? \Illuminate\Support\Carbon::parse($occurredAt)->format($forPrint ? 'd/m/Y H:i:s' : 'd/m H:i:s') : '—' }} · {{ $label }}
+{{ $date?->format($forPrint ? 'd/m/Y H:i:s' : 'd/m H:i:s') ?? '—' }} · {{ $label }}
 @if (array_key_exists('counted', $details)) · {{ $details['counted'] ? 'Dihitung' : 'Sinyal bersamaan, tidak dihitung ulang' }} @endif
 @if (! $forPrint && isset($details['context']['viewport_width'], $details['context']['viewport_height']))
     <br><span class="text-slate-500">Layar {{ $details['context']['viewport_width'] }}×{{ $details['context']['viewport_height'] }} px</span>

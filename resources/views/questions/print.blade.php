@@ -14,6 +14,8 @@
         .navigation { font-size: 10pt; }
         main { overflow-wrap: anywhere; }
         .cover { border-bottom: 2px solid #164e63; padding: 0 0 10px; margin-bottom: 16px; break-inside: avoid; }
+        .school-brand { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+        .school-brand .school-logo { flex: none; width: 52px; height: 52px; }
         .cover p { margin: 0 0 4px; }
         .school { font-size: 10pt; font-weight: 700; color: #164e63; }
         h1 { font-size: 20pt; line-height: 1.15; margin: 4px 0 8px; }
@@ -41,6 +43,7 @@
         .key table { width: 100%; border-collapse: collapse; }
         .key th, .key td { padding: 5px 8px; border: 1px solid #94a3b8; text-align: left; }
         .key tr { break-inside: avoid; }
+        .key thead { display: table-header-group; }
         @media print {
             body { padding: 0; max-width: none; margin: 0; }
             .toolbar { display: none; }
@@ -60,20 +63,23 @@
         @endif
     </div>
     <main data-print-content class="report-sheet">
+        @php($choiceQuestions = $questions->filter(fn ($question) => ! $question->question_type->requiresManualGrading()))
         <header class="cover" data-print-block>
-            <x-school-logo :school="$school" custom-only width="42" height="42" />
-            <p class="school">{{ $school?->name ?? config('app.name') }} · {{ $bankType }}</p>
+            <div class="school-brand">
+                <x-school-logo :school="$school" class="school-logo" width="52" height="52" />
+                <p class="school">{{ $school?->name ?? config('app.name') }} · {{ $bankType }}</p>
+            </div>
             <h1>{{ $title }}</h1>
             <p>{{ implode(' · ', $details) }}</p>
-            <p class="mode">{{ $withKey ? 'Pegangan Guru · Memuat Kunci Jawaban' : 'Naskah Peserta' }} · {{ $questions->count() }} soal</p>
+            <p class="mode">{{ $withKey ? ($choiceQuestions->isNotEmpty() ? 'Pegangan Guru · Memuat Kunci Jawaban' : 'Pegangan Guru') : 'Naskah Peserta' }} · {{ $questions->count() }} soal</p>
             @if ($questions->isNotEmpty())
                 @unless ($withKey)
                     <div class="identity"><span>Nama</span><span>Kelas</span><span>Tanggal</span></div>
                 @endunless
                 <p class="instructions">
                     Baca setiap soal dengan teliti.
-                    @if ($questions->contains(fn ($question) => ! $question->question_type->requiresManualGrading()))
-                        Pilih satu jawaban yang paling tepat untuk pilihan ganda.
+                    @if ($choiceQuestions->isNotEmpty())
+                        Ikuti petunjuk jumlah pilihan pada setiap soal pilihan ganda.
                     @endif
                     @if ($questions->contains(fn ($question) => $question->question_type->requiresManualGrading()))
                         Tulis jawaban pada ruang yang disediakan atau lembar jawaban.
@@ -129,7 +135,7 @@
             <p>Bank ini masih kosong. Tambahkan soal sebelum mengekspor PDF.</p>
         @endforelse
 
-        @if ($withKey && $questions->isNotEmpty())
+        @if ($withKey && $choiceQuestions->isNotEmpty())
             <section class="key" data-print-break>
                 <h2>Kunci Jawaban · Pegangan Guru</h2>
                 <p>Kunci mengikuti urutan pilihan pada naskah ini. Isian singkat dan esai dinilai manual.</p>

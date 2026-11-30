@@ -7,17 +7,18 @@
 @section('content')
     @php
         $selectedWeekday = (int) ($filters['weekday'] ?? 0);
+        $selectedGrade = (int) ($filters['activity_grade_level'] ?? 0);
         $selectedClassId = (int) ($filters['activity_class_id'] ?? 0);
         $selectedSubjectId = (int) ($filters['activity_subject_id'] ?? 0);
         $refreshSeconds = (int) ($filters['activity_refresh'] ?? 30);
         $sessionPageOptions = request()->only('sessions_per_page', 'attempts_per_page', 'trials_per_page');
         $activityContext = request()->only('sessions_page', 'trials_page') + $sessionPageOptions;
         $weekdayLinks = Illuminate\Support\Arr::only($filters, ['academic_year_id', 'status', 'session_search', 'activity_refresh']) + $sessionPageOptions;
-        $classLinks = Illuminate\Support\Arr::except($filters, ['activity_class_id']) + $activityContext;
+        $classLinks = Illuminate\Support\Arr::except($filters, ['activity_class_id', 'activity_grade_level', 'activity_subject_id']) + $activityContext;
         $refreshUrl = route('operations.activity', $filters + $activityContext + ['attempts_page' => $activity->currentPage()]);
         $activityClassLabel = $selectedClassId
             ? ($activityClasses->firstWhere('id', $selectedClassId)?->name ?? 'Kelas yang dipilih')
-            : 'Semua Kelas';
+            : ($selectedGrade ? 'Semua Kelas '.$activityGradeLabel($selectedGrade) : 'Semua Kelas');
         $activitySubjectLabel = $selectedSubjectId
             ? ($activitySubjects->firstWhere('id', $selectedSubjectId)?->name ?? 'Mapel yang dipilih')
             : 'Semua Mapel';
@@ -81,7 +82,7 @@
             <p class="mt-2 text-sm text-slate-500">Penutupan mengumpulkan jawaban dan menandai peserta yang belum mulai sebagai tidak hadir ujian jika waktu mulai sudah tercapai. Sesi tidak dapat dibuka ulang.</p>
         </div>
         <form method="GET" action="{{ route('operations.index') }}#sesi-ujian" class="mb-5 flex flex-wrap items-end gap-2">
-            @include('pagination.query-inputs', ['values' => Illuminate\Support\Arr::except($filters, ['session_search', 'activity_class_id', 'activity_subject_id', 'activity_q']) + $sessionPageOptions, 'prefix' => null])
+            @include('pagination.query-inputs', ['values' => Illuminate\Support\Arr::except($filters, ['session_search', 'activity_date', 'activity_grade_level', 'activity_class_id', 'activity_subject_id', 'activity_q']) + $sessionPageOptions, 'prefix' => null])
             <label class="w-full text-xs text-slate-400 sm:w-56">Cari mata pelajaran
                 <input type="search" name="session_search" value="{{ $filters['session_search'] ?? '' }}" maxlength="255"
                     placeholder="Nama atau kode mapel" class="mt-1 w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-sm text-slate-200">
@@ -247,16 +248,38 @@
                     <button class="rounded-xl bg-cyan-400 px-3 py-2 text-sm font-semibold text-slate-950">Terapkan</button>
                 </form>
             </div>
-            <nav aria-label="Kelas aktivitas peserta" class="mt-4 flex flex-wrap gap-2">
-                @foreach ([0 => 'Semua Kelas'] + $activityClasses->pluck('name', 'id')->all() as $classId => $label)
-                    <a href="{{ route('operations.index', $classLinks + ($classId ? ['activity_class_id' => $classId] : [])) }}#aktivitas-pengerjaan"
-                        @if ($classId === $selectedClassId) aria-current="page" @endif
-                        class="rounded-xl border px-4 py-2 text-sm {{ $classId === $selectedClassId ? 'border-cyan-400/40 bg-cyan-400/10 text-cyan-300' : 'border-white/10 text-slate-400' }}">{{ $label }}</a>
+            <form method="GET" action="{{ route('operations.index') }}#aktivitas-pengerjaan" class="mt-4 flex flex-wrap items-end gap-2">
+                @include('pagination.query-inputs', ['values' => Illuminate\Support\Arr::except($filters, ['activity_date', 'activity_subject_id']) + $activityContext, 'prefix' => null])
+                <label class="text-xs text-slate-400">Hari dan tanggal ujian
+                    <select name="activity_date" class="mt-1 block rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-sm text-slate-200">
+                        <option value="">Semua jadwal sesuai filter sesi</option>
+                        @foreach ($activityDates as $date => $label)
+                            <option value="{{ $date }}" @selected(($filters['activity_date'] ?? '') === $date)>{{ $label }}</option>
+                        @endforeach
+                    </select>
+                </label>
+                <button class="rounded-xl bg-cyan-400 px-3 py-2 text-sm font-semibold text-slate-950">Tampilkan Jadwal</button>
+            </form>
+            @php($classButton = 'rounded-xl border px-4 py-2 text-sm')
+            <nav aria-label="Kelas aktivitas peserta" class="mt-4 space-y-3">
+                @php($allClassesSelected = ! $selectedGrade && ! $selectedClassId)
+                <a href="{{ route('operations.index', $classLinks) }}#aktivitas-pengerjaan" @if ($allClassesSelected) aria-current="page" @endif
+                    class="inline-flex {{ $classButton }} {{ $allClassesSelected ? 'border-cyan-400/40 bg-cyan-400/10 text-cyan-300' : 'border-white/10 text-slate-400' }}">Semua Kelas</a>
+                @foreach ($activityClasses->groupBy('grade_level')->sortKeys() as $grade => $classes)
+                    @php($wholeGradeSelected = $selectedGrade === $grade && ! $selectedClassId)
+                    <div class="flex flex-wrap gap-2">
+                        <a href="{{ route('operations.index', $classLinks + ['activity_grade_level' => $grade]) }}#aktivitas-pengerjaan" @if ($wholeGradeSelected) aria-current="page" @endif
+                            class="{{ $classButton }} font-semibold {{ $wholeGradeSelected ? 'border-cyan-400/40 bg-cyan-400/10 text-cyan-300' : 'border-white/10 text-slate-300' }}">Semua Kelas {{ $activityGradeLabel($grade) }}</a>
+                        @foreach ($classes as $class)
+                            <a href="{{ route('operations.index', $classLinks + ['activity_class_id' => $class->id]) }}#aktivitas-pengerjaan" @if ($class->id === $selectedClassId) aria-current="page" @endif
+                                class="{{ $classButton }} {{ $class->id === $selectedClassId ? 'border-cyan-400/40 bg-cyan-400/10 text-cyan-300' : 'border-white/10 text-slate-400' }}">{{ $class->name }}</a>
+                        @endforeach
+                    </div>
                 @endforeach
             </nav>
             <form method="GET" action="{{ route('operations.index') }}#aktivitas-pengerjaan" class="mt-4 flex flex-wrap items-end gap-2">
                 @include('pagination.query-inputs', ['values' => Illuminate\Support\Arr::except($filters, ['activity_subject_id', 'activity_q']) + $activityContext, 'prefix' => null])
-                <label class="text-xs text-slate-400">Mata pelajaran
+                <label class="text-xs text-slate-400">Mata pelajaran sesuai jadwal
                     <select name="activity_subject_id" class="mt-1 block rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-sm text-slate-200">
                         <option value="">Semua Mapel</option>
                         @foreach ($activitySubjects as $subject)
@@ -285,7 +308,7 @@
                     <form method="POST" action="{{ route('operations.activity.reset-locked', $filters) }}"
                         class="mt-3 space-y-3" onsubmit="return confirm('Reset pelanggaran semua peserta yang terkunci sesuai filter? Peserta yang memenuhi syarat akan melanjutkan ujian yang sama.')">
                         @csrf
-                        <p class="text-sm text-slate-300">{{ $activityClassLabel }} · {{ $activitySubjectLabel }} · {{ $filters['date'] ?? ($weekdays[$selectedWeekday] ?? 'Semua Hari') }}@isset($filters['session_search']) · Mapel “{{ $filters['session_search'] }}”@endisset @isset($filters['activity_q']) · Peserta “{{ $filters['activity_q'] }}”@endisset. Reset berlaku di seluruh halaman tabel dalam filter ini.</p>
+                        <p class="text-sm text-slate-300">{{ $activityClassLabel }} · {{ $activitySubjectLabel }} · {{ $filters['activity_date'] ?? $filters['date'] ?? ($weekdays[$selectedWeekday] ?? 'Semua Hari') }}@isset($filters['session_search']) · Mapel “{{ $filters['session_search'] }}”@endisset @isset($filters['activity_q']) · Peserta “{{ $filters['activity_q'] }}”@endisset. Reset berlaku di seluruh halaman tabel dalam filter ini.</p>
                         <p class="text-xs text-slate-400">Berlaku untuk peserta terkunci yang sudah mencapai dua pelanggaran. Hitungan kembali ke 0 dan peserta melanjutkan dengan jawaban, batas waktu, dan riwayat yang sudah tercatat. Setiap reset memakai satu jatah per peserta.</p>
                         <label for="reset-locked-reason" class="block text-sm text-slate-300">Alasan reset
                             <textarea id="reset-locked-reason" name="reason" required minlength="5" maxlength="1000" rows="2"
