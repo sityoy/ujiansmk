@@ -575,6 +575,7 @@ class StudentExamFlowTest extends TestCase
             ->get(route('student.exams.show', $attempt))->assertOk()
             ->assertHeader('Cache-Control', 'no-store, private')
             ->assertHeader('Referrer-Policy', 'same-origin')
+            ->assertSee('<details class="exam-display-options" open>', false)
             ->assertSee('Coba simpan lagi')->assertSee('remainingAtLoad', false)
             ->assertSee('data-theme="light"', false)->assertSee('Mengikuti sistem')
             ->assertSee('Waktu sedang berjalan, termasuk saat peringatan muncul atau ujian terkunci.')

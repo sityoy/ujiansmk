@@ -47,19 +47,19 @@
                 <button id="retry-save" type="button" hidden class="font-semibold text-amber-300">Coba simpan lagi</button>
             </div>
             @if ($attempt->security_enabled)<span id="security-count" class="text-rose-300">Pelanggaran {{ $attempt->violation_count }}/{{ \App\Services\Exams\ExamSecurityService::LIMIT }}</span>@endif
-            <details class="exam-toolbar-tools">
-                <summary>Opsi tampilan</summary>
-                <div class="exam-toolbar-details">
-                    @php($session = $attempt->assignment->examSession)
-                    <p>{{ $session->formattedWindow() }} · {{ $session->duration_minutes }} menit · {{ $questions->count() }} soal</p>
-                    <p>Batas pengumpulan <time datetime="{{ $deadline->toIso8601String() }}">{{ $deadline->format('H:i') }}</time></p>
-                    <p>NIS/NISN: {{ collect([$student->student_number, $student->nisn])->filter()->join(' / ') ?: '-' }}</p>
-                </div>
-                <x-exam-text-size />
-                @unless ($attempt->security_enabled)<x-theme-picker />@endunless
-            </details>
         </div>
     </header>
+    <details class="exam-display-options" open>
+        <summary>Opsi tampilan</summary>
+        <div class="exam-toolbar-details">
+            @php($session = $attempt->assignment->examSession)
+            <p>{{ $session->formattedWindow() }} · {{ $session->duration_minutes }} menit · {{ $questions->count() }} soal</p>
+            <p>Batas pengumpulan <time datetime="{{ $deadline->toIso8601String() }}">{{ $deadline->format('H:i') }}</time></p>
+            <p>NIS/NISN: {{ collect([$student->student_number, $student->nisn])->filter()->join(' / ') ?: '-' }}</p>
+        </div>
+        <x-exam-text-size />
+        @unless ($attempt->security_enabled)<x-theme-picker />@endunless
+    </details>
 
     <fieldset id="exam-content" @disabled($attempt->security_enabled) @if($attempt->security_enabled) hidden @endif>
         @error('submission')
@@ -214,7 +214,7 @@
 
     </script>
     @if ($attempt->security_enabled)
-        <script src="{{ asset('js/exam-security.js') }}?v=20261201-1" defer></script>
+        <script src="{{ asset('js/exam-security.js') }}?v=20261201-2" defer></script>
     @else
         <script>
             document.addEventListener('visibilitychange', () => {

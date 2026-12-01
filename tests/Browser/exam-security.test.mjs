@@ -19,9 +19,11 @@ function setup({ supported = true, denied = false, initiallyLocked = false, stor
     nodes['exam-content'] = initiallyLocked ? null : element({ hidden: true, disabled: true, contains: () => true });
     const doc = { ...element(), hidden: false, fullscreenEnabled: supported, fullscreenElement: null,
         activeElement: null, hasFocus: () => focused,
+        dispatchEvent(event) { this.listeners[event.type]?.(event); },
         getElementById: id => nodes[id], querySelector: () => ({ content: 'csrf' }) };
     const win = { ...element(), dispatched: [], innerWidth: 1080, innerHeight: 1920, devicePixelRatio: 2,
         screen: { width: 1080, height: 1920, availWidth: 1080, availHeight: 1920 },
+        visualViewport: element({ width: 1080, height: 1920 }),
         history: { pushes: 0, pushState() { this.pushes++; } },
         location: { href: '/attempts/1', reloads: 0, reload() { this.reloads++; }, replace(url) { this.replaced = url; } },
         dispatchEvent(event) { this.dispatched.push(event.type); } };
@@ -148,24 +150,17 @@ test('intentional submission confirmation does not count a fullscreen exit', asy
     assert.equal(page.win.examSecurity.isBlocked(), true);
 });
 
-test('window blur and a top-edge system gesture are strict violations', async () => {
-    const page = setup();
+test('sustained loss of window focus is still reported', async () => {
+    const page = setup({fakeTimeouts: true});
     await page.enter();
     page.setFocus(false);
     page.win.listeners.blur();
-    await new Promise(resolve => setTimeout(resolve, 650));
+    page.fireTimeout(600);
+    assert.equal(page.posts.length, 0);
+    page.fireTimeout(1200);
     await settle();
     assert.equal(page.posts[0].category, 'window_blur');
     assert.equal(page.state.violations, 1);
-
-    page.setFocus(true);
-    page.win.listeners.focus();
-    await page.enter();
-    page.doc.listeners.touchstart({ touches: [{ clientY: 8 }], cancelable: true, preventDefault() {} });
-    page.doc.listeners.touchmove({ touches: [{ clientY: 110 }] });
-    await settle();
-    assert.equal(page.posts[1].category, 'system_gesture');
-    assert.equal(page.state.locked, true);
 });
 
 test('a large viewport reduction is reported as possible split screen', async () => {
@@ -256,22 +251,55 @@ test('typing and keyboard closure do not count as split screen but width reducti
     assert.equal(page.posts[0].category, 'viewport_change');
 });
 
-test('brief focus loss and a cancelled tap at the top edge are not automatically violations', async () => {
-    const page = setup();
+test('brief focus loss, scrolling at the top edge and multi-touch are not violations', async () => {
+    const page = setup({fakeTimeouts: true});
     await page.enter();
     page.setFocus(false);
     page.win.listeners.blur();
     page.setFocus(true);
     page.win.listeners.focus();
-    page.doc.listeners.touchstart({touches: [{clientY: 8}], cancelable: true, preventDefault(){}});
-    page.doc.listeners.touchcancel();
-    await new Promise(resolve => setTimeout(resolve, 650));
-    assert.equal(page.posts.length, 0);
-    page.doc.listeners.touchstart({touches: [{clientY: 8}], cancelable: true, preventDefault(){}});
-    page.doc.listeners.touchmove({touches: [{clientY: 70}]});
-    page.doc.listeners.touchcancel();
+    page.fireTimeout(1200);
+
+    const touch = (type, ...positions) => page.doc.dispatchEvent({
+        type, touches: positions.map(clientY => ({clientY})), cancelable: true, preventDefault() {},
+    });
+    touch('touchstart', 8);
+    touch('touchmove', 115);
+    touch('touchcancel');
+    touch('touchstart', 8, 32);
+    touch('touchend');
+
     await settle();
-    assert.equal(page.posts[0].category, 'system_gesture');
+    assert.equal(page.posts.length, 0);
+    assert.equal(page.win.examSecurity.isBlocked(), false);
+});
+
+test('visual viewport changes and rotation avoid false positives while layout shrink still counts', async () => {
+    const page = setup({fakeTimeouts: true});
+    await page.enter();
+    page.win.visualViewport.width = 540;
+    page.win.visualViewport.height = 960;
+    page.win.visualViewport.listeners.resize?.();
+    page.win.listeners.resize();
+    page.fireTimeout(650);
+    assert.equal(page.posts.length, 0);
+
+    page.win.listeners.orientationchange();
+    page.win.innerWidth = 1920;
+    page.win.innerHeight = 1080;
+    page.win.listeners.resize();
+    page.fireTimeout(650);
+    page.fireTimeout(2000);
+    page.win.listeners.resize();
+    page.fireTimeout(650);
+    assert.equal(page.posts.length, 0);
+
+    page.win.innerWidth = 1000;
+    page.win.listeners.resize();
+    page.fireTimeout(650);
+    await settle();
+    assert.equal(page.posts[0].category, 'viewport_change');
+    assert.equal(page.posts[0].context.viewport_width, 1000);
 });
 
 test('page departure is retained and a bfcache restore gates questions until confirmed', async () => {

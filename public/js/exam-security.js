@@ -28,8 +28,9 @@
     const fullscreenSupported = typeof fullscreenRequest === 'function'
         && (document.fullscreenEnabled !== false || document.webkitFullscreenEnabled === true);
     const viewportSnapshot = () => ({
-        viewport_width: Math.round(window.visualViewport?.width ?? window.innerWidth ?? 0),
-        viewport_height: Math.round(window.visualViewport?.height ?? window.innerHeight ?? 0),
+        // Browser chrome, pinch zoom, and most mobile keyboards can change only the visual viewport.
+        viewport_width: document.documentElement.clientWidth || window.innerWidth || 0,
+        viewport_height: document.documentElement.clientHeight || window.innerHeight || 0,
         screen_width: Math.round(window.screen?.availWidth ?? window.screen?.width ?? 0),
         screen_height: Math.round(window.screen?.availHeight ?? window.screen?.height ?? 0),
         pixel_ratio: Number((window.devicePixelRatio || 1).toFixed(3)),
@@ -153,9 +154,8 @@
     let baselineViewport = viewportSnapshot();
     let resizeTimer = null;
     let focusTimer = null;
-    let orientationGraceUntil = 0;
+    let orientationTimer = null;
     let keyboardGraceUntil = 0;
-    let edgeGesture = null;
     let historyGuarded = false;
     const textEntryActive = () => {
         const active = document.activeElement;
@@ -168,14 +168,18 @@
         historyGuarded = true;
     };
     const markOrientationChange = () => {
-        orientationGraceUntil = Date.now() + 2000;
         clearTimeout(resizeTimer);
-        resizeTimer = setTimeout(() => { baselineViewport = viewportSnapshot(); }, 1200);
+        clearTimeout(orientationTimer);
+        orientationTimer = setTimeout(() => {
+            baselineViewport = viewportSnapshot();
+            orientationTimer = null;
+        }, 2000);
     };
     const inspectViewport = () => {
+        if (orientationTimer !== null) return;
         clearTimeout(resizeTimer);
         resizeTimer = setTimeout(() => {
-            if (!armed || paused || locked || Date.now() < orientationGraceUntil) return;
+            if (!armed || paused || locked) return;
             const current = viewportSnapshot();
             const widthLoss = baselineViewport.viewport_width - current.viewport_width;
             const heightLoss = baselineViewport.viewport_height - current.viewport_height;
@@ -231,49 +235,21 @@
     document.addEventListener('fullscreenchange', handleFullscreenChange);
     document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
 
-    // A bubble, system overlay, or notification panel commonly removes focus without hiding the page.
+    // A native overlay can remove focus while the page stays visible. Give a brief
+    // focus interruption time to recover instead of treating a touch gesture as proof of departure.
     window.addEventListener('blur', () => {
+        if (!armed || paused || locked || document.hidden) return;
         clearTimeout(focusTimer);
         focusTimer = setTimeout(() => {
             const stillBlurred = typeof document.hasFocus !== 'function' || !document.hasFocus();
             if (stillBlurred && !document.hidden) report('window_blur');
-        }, 600);
+        }, 1200);
     });
     window.addEventListener('focus', () => clearTimeout(focusTimer));
-
-    // Detect a downward gesture beginning at the physical top edge. A cancelled edge
-    // gesture is also suspicious because Android may take control of the touch stream.
-    document.addEventListener('touchstart', event => {
-        if (!armed || paused || locked) return;
-        if (event.touches?.length > 1) {
-            if (event.cancelable) event.preventDefault();
-            report('restricted_action');
-            return;
-        }
-        const touch = event.touches?.[0];
-        edgeGesture = touch && touch.clientY <= 32
-            ? { startY: touch.clientY, moved: 0, startedAt: Date.now() }
-            : null;
-    }, { passive: false });
-    document.addEventListener('touchmove', event => {
-        if (!edgeGesture || !armed) return;
-        const touch = event.touches?.[0];
-        if (touch) edgeGesture.moved = Math.max(edgeGesture.moved, touch.clientY - edgeGesture.startY);
-        if (touch && touch.clientY - edgeGesture.startY >= 90) {
-            edgeGesture = null;
-            report('system_gesture');
-        }
-    }, { passive: true });
-    document.addEventListener('touchcancel', () => {
-        if (edgeGesture && edgeGesture.moved >= 50 && Date.now() - edgeGesture.startedAt <= 1500) report('system_gesture');
-        edgeGesture = null;
-    });
-    document.addEventListener('touchend', () => { edgeGesture = null; });
     document.addEventListener('focusin', () => { if (textEntryActive()) keyboardGraceUntil = Date.now() + 1800; });
     document.addEventListener('focusout', () => { keyboardGraceUntil = Date.now() + 1800; });
 
     window.addEventListener('resize', inspectViewport);
-    window.visualViewport?.addEventListener('resize', inspectViewport);
     window.addEventListener('orientationchange', markOrientationChange);
     window.screen?.orientation?.addEventListener('change', markOrientationChange);
 
