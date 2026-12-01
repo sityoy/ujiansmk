@@ -17,6 +17,7 @@ use App\Support\ExamBrowserToken;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -357,12 +358,15 @@ class TrialExamPublicController extends Controller
         return response()->json($security->state($trialAttempt))->header('Cache-Control', 'no-store');
     }
 
-    public function result(TrialExam $trialExam, TrialAttempt $trialAttempt): View
+    public function result(TrialExam $trialExam, TrialAttempt $trialAttempt): Response
     {
         $this->authorizeAttempt($trialExam, $trialAttempt);
         abort_unless($trialAttempt->status === 'submitted', 404);
 
-        return view('tryouts.result', compact('trialExam', 'trialAttempt'));
+        $trialAttempt->load(['securityIncidents' => fn ($query) => $query->latest('id')]);
+
+        return response()->view('tryouts.result', compact('trialExam', 'trialAttempt'))
+            ->header('Cache-Control', 'private, no-store');
     }
 
     private function authorizeAttempt(TrialExam $trialExam, TrialAttempt $trialAttempt): void

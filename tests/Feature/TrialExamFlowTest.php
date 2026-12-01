@@ -120,6 +120,10 @@ class TrialExamFlowTest extends TestCase
             ->assertSee('Perbesar / Perkecil gambar di bawah gambar tersebut.');
 
         $this->postJson(route('tryout.incident', [$trial, $attempt]), [
+            'event_id' => (string) Str::uuid(), 'category' => 'gesture_warning',
+        ])->assertOk()->assertJson(['violations' => 0, 'locked' => false]);
+        $this->assertSame(1, $attempt->securityIncidents()->where('category', 'gesture_warning')->count());
+        $this->postJson(route('tryout.incident', [$trial, $attempt]), [
             'event_id' => (string) Str::uuid(),
             'category' => 'tab_hidden',
         ])->assertOk()->assertJson(['violations' => 1, 'locked' => false]);

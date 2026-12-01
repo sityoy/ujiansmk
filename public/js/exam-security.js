@@ -8,6 +8,7 @@
     const button = document.getElementById('security-continue');
     const content = document.getElementById('exam-content');
     const counter = document.getElementById('security-count');
+    const gestureNotice = document.getElementById('security-gesture-notice');
     const preparation = document.getElementById('exam-device-ready');
     const liteMode = document.getElementById('exam-lite-mode');
     const setLiteMode = enabled => {
@@ -19,9 +20,10 @@
     liteMode?.addEventListener('change', () => setLiteMode(liteMode.checked));
     const csrf = document.querySelector('meta[name="csrf-token"]').content;
     const storageKey = `exam-security:${root.dataset.attemptId}`;
+    const gestureWarning = 'gesture_warning';
     const allowedCategories = [
         'tab_hidden', 'fullscreen_exit', 'window_blur', 'system_gesture',
-        'viewport_change', 'restricted_action', 'navigation_attempt',
+        'viewport_change', 'restricted_action', 'navigation_attempt', gestureWarning,
     ];
     const fullscreenElement = () => document.fullscreenElement || document.webkitFullscreenElement || null;
     const fullscreenRequest = document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen;
@@ -42,6 +44,7 @@
     let paused = false;
     let busy = null;
     let queue = [];
+    const hasPendingViolation = () => queue.some(item => item.category !== gestureWarning);
     const eventId = () => {
         if (window.crypto?.randomUUID) return window.crypto.randomUUID();
         const bytes = new Uint8Array(16);
@@ -93,7 +96,7 @@
             gate('Pengawas mengizinkan lanjut', `Hitungan saat ini ${state.violations}/${violationLimit}. Tetap ikuti aturan ujian. Waktu dan jawaban tidak direset.`);
             button.textContent = 'Kembali ke mode ujian';
         } else if (!accepted && state.violations > 0 && !queue.length) {
-            gate(`Peringatan ${state.violations}/${violationLimit}`, 'Aktivitas di luar mode ujian terdeteksi. Tutup bubble/notifikasi dan kembali ke layar penuh. Jika terjadi lagi hingga batas pelanggaran, ujian dikunci untuk pengawas.');
+            gate(`Peringatan ${state.violations}/${violationLimit}`, 'Sistem mendeteksi Anda keluar dari mode ujian. Tutup panel notifikasi atau aplikasi lain, lalu kembali ke layar ujian. Hubungi pengawas jika Anda memerlukan bantuan.');
             button.textContent = 'Saya paham, kembali ke ujian';
         }
     };
@@ -119,11 +122,18 @@
         busy = (async () => {
             try {
                 while (queue.length) {
-                    const state = await request(root.dataset.eventUrl, { method: 'POST', body: JSON.stringify(queue[0]), keepalive: true });
-                    queue.shift();
-                    persist();
-                    applyState(state);
-                    if (window.examAutoSubmit) return false;
+                    const item = queue.find(event => event.category !== gestureWarning) ?? queue[0];
+                    try {
+                        const state = await request(root.dataset.eventUrl, { method: 'POST', body: JSON.stringify(item), keepalive: true });
+                        queue = queue.filter(event => event !== item);
+                        persist();
+                        applyState(state);
+                        if (window.examAutoSubmit) return false;
+                    } catch (error) {
+                        // A reminder can wait for the next poll; it must not interrupt answering.
+                        if (item.category === gestureWarning && !hasPendingViolation()) return !locked;
+                        if (item.category !== gestureWarning) throw error;
+                    }
                 }
                 const state = await request(root.dataset.stateUrl);
                 applyState(state);
@@ -141,6 +151,7 @@
         if (!armed || paused || window.examAutoSubmit || locked) return;
         // Disarm immediately: visibilitychange + fullscreenchange are one departure.
         gate('Perubahan mode ujian terdeteksi', 'Menyinkronkan catatan ke pengawas. Tunggu sampai pemeriksaan server selesai.');
+        if (gestureNotice) gestureNotice.hidden = true;
         queue.push({ category, event_id: eventId(), context: viewportSnapshot() });
         persist();
         check();
@@ -157,10 +168,27 @@
     let orientationTimer = null;
     let keyboardGraceUntil = 0;
     let historyGuarded = false;
+    let edgeTouch = null;
+    let lastGestureWarning = -Infinity;
     const textEntryActive = () => {
         const active = document.activeElement;
         return active?.tagName === 'TEXTAREA' || (active?.tagName === 'INPUT'
             && ['text', 'search', 'email', 'number', 'tel', 'url', 'password'].includes(active.type));
+    };
+    const warnForGesture = () => {
+        const now = performance.now();
+        if (!armed || paused || locked || window.examAutoSubmit || now - lastGestureWarning < 6000) return;
+        lastGestureWarning = now;
+        if (gestureNotice) {
+            gestureNotice.hidden = false;
+            gestureNotice.textContent = 'Tetap di layar ujian, ya. Hindari membuka bilah notifikasi atau berpindah aplikasi. Jika perlu bantuan, panggil pengawas.';
+            setTimeout(() => { gestureNotice.hidden = true; }, 5500);
+        }
+        if (!queue.some(item => item.category === gestureWarning)) {
+            queue.push({ category: gestureWarning, event_id: eventId() });
+            persist();
+            check();
+        }
     };
     const guardNavigation = () => {
         if (historyGuarded || !window.history?.pushState) return;
@@ -190,7 +218,7 @@
         }, 650);
     };
     window.examSecurity = {
-        isBlocked: () => locked || !accepted || queue.length > 0,
+        isBlocked: () => locked || !accepted || hasPendingViolation(),
         check,
         pause: () => { paused = true; armed = false; },
         returnToExam,
@@ -234,6 +262,23 @@
     };
     document.addEventListener('fullscreenchange', handleFullscreenChange);
     document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
+
+    document.addEventListener('touchstart', event => {
+        edgeTouch = null;
+        if (!armed || paused || locked || textEntryActive() || event.touches.length !== 1) return;
+        const { clientX, clientY } = event.touches[0];
+        const viewportHeight = viewportSnapshot().viewport_height;
+        if (clientY <= 20) edgeTouch = { clientX, clientY, direction: 1 };
+        else if (clientY >= viewportHeight - 18) edgeTouch = { clientX, clientY, direction: -1 };
+    }, { passive: true });
+    document.addEventListener('touchmove', event => {
+        if (!edgeTouch || event.touches.length !== 1) { edgeTouch = null; return; }
+        const { clientX, clientY } = event.touches[0];
+        const vertical = (clientY - edgeTouch.clientY) * edgeTouch.direction;
+        if (Math.abs(clientX - edgeTouch.clientX) > 24 || vertical < -12) edgeTouch = null;
+        else if (vertical >= 44) { edgeTouch = null; warnForGesture(); }
+    }, { passive: true });
+    ['touchend', 'touchcancel'].forEach(name => document.addEventListener(name, () => { edgeTouch = null; }, { passive: true }));
 
     // A native overlay can remove focus while the page stays visible. Give a brief
     // focus interruption time to recover instead of treating a touch gesture as proof of departure.

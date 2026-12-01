@@ -610,6 +610,28 @@ class StudentExamFlowTest extends TestCase
         $this->assertSame(3, (int) $attempt->fresh()->violation_count);
     }
 
+    public function test_gesture_warning_is_visible_to_the_owner_and_proctor_without_counting_a_violation(): void
+    {
+        [$user, $assignment] = $this->makeExam();
+        $attempt = $this->startAttempt($assignment);
+        $this->securityEvent($user, $attempt, null, 'gesture_warning')->assertJson(['violations' => 0, 'locked' => false]);
+        $this->securityEvent($user, $attempt, null, 'gesture_warning')->assertJson(['violations' => 0]);
+        $this->assertSame(1, $attempt->securityIncidents()->where('category', 'gesture_warning')->where('severity', 0)->count());
+        $this->securityEvent($user, $attempt)->assertJson(['violations' => 1, 'locked' => false]);
+        $this->get(route('student.exams.history', $assignment))->assertOk()
+            ->assertSee('Peringatan awal gestur')->assertSee('Berpindah tab/aplikasi');
+
+        $admin = User::factory()->create(['role' => UserRole::SuperAdmin, 'must_change_password' => false, 'is_active' => true]);
+        $this->actingAs($admin)->get(route('operations.activity.history', $assignment))
+            ->assertOk()->assertSee('Peringatan awal gestur');
+        $other = User::factory()->create(['role' => UserRole::Student, 'must_change_password' => false, 'is_active' => true]);
+        Student::create([
+            'user_id' => $other->id, 'school_class_id' => $assignment->student->school_class_id,
+            'student_number' => 'S-002', 'full_name' => 'Peserta lain', 'is_active' => true,
+        ]);
+        $this->actingAs($other)->get(route('student.exams.history', $assignment))->assertNotFound();
+    }
+
     public function test_security_events_are_idempotent_and_simultaneous_signals_count_once(): void
     {
         [$user, $assignment] = $this->makeExam();

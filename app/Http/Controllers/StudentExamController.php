@@ -21,6 +21,7 @@ use App\Support\ExamSchedule;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
@@ -98,6 +99,19 @@ class StudentExamController extends Controller
             $checkin === null => 'checkin',
             default => 'ready',
         };
+    }
+
+    public function history(Request $request, ExamAssignment $assignment): Response
+    {
+        $student = $this->student($request);
+        abort_unless($assignment->student_id === $student->id, 404);
+        $assignment->load([
+            'assessmentSubject.subject', 'examSession', 'attempt.securityIncidents' => fn ($query) => $query->latest('id'),
+            'attemptResets' => fn ($query) => $query->latest('id'),
+        ]);
+
+        return response()->view('student.exams.history', compact('assignment', 'student'))
+            ->header('Cache-Control', 'private, no-store');
     }
 
     public function start(Request $request, ExamAssignment $assignment, ExamAttemptService $attempts): RedirectResponse

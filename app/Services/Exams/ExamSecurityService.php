@@ -6,6 +6,7 @@ use App\Enums\AttemptStatus;
 use App\Models\ExamAssignment;
 use App\Models\ExamAttempt;
 use App\Models\User;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -15,6 +16,7 @@ class ExamSecurityService
 
     // Previously locked attempts still need a supervisor to release the lock.
     public const PREVIOUS_LOCK_LIMIT = 2;
+    public const GESTURE_WARNING = 'gesture_warning';
 
     public static function canResetCount(int $count, bool $locked): bool
     {
@@ -29,7 +31,20 @@ class ExamSecurityService
         'viewport_change',
         'restricted_action',
         'navigation_attempt',
+        self::GESTURE_WARNING,
     ];
+
+    public static function recordGestureWarning(HasMany $incidents, string $eventId): void
+    {
+        $recent = $incidents->where('category', self::GESTURE_WARNING)
+            ->where('occurred_at', '>=', now()->subSeconds(4))->exists();
+        if (! $recent) {
+            $incidents->create([
+                'event_id' => $eventId, 'category' => self::GESTURE_WARNING,
+                'severity' => 0, 'occurred_at' => now(),
+            ]);
+        }
+    }
 
     public function state(ExamAttempt $attempt): array
     {
@@ -58,6 +73,11 @@ class ExamSecurityService
                 return $this->state($attempts->submit($attempt));
             }
             if ($attempt->security_locked_at || $attempt->securityIncidents()->where('event_id', $eventId)->exists()) {
+                return $this->state($attempt);
+            }
+            if ($category === self::GESTURE_WARNING) {
+                self::recordGestureWarning($attempt->securityIncidents(), $eventId);
+
                 return $this->state($attempt);
             }
 
