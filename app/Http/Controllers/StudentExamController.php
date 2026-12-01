@@ -16,6 +16,7 @@ use App\Services\Attendance\AttendanceAvailability;
 use App\Services\Exams\ExamAttemptService;
 use App\Services\Exams\ExamSecurityService;
 use App\Services\Exams\StudentQuestionSections;
+use App\Support\ExamBrowserToken;
 use App\Support\ExamSchedule;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -273,12 +274,10 @@ class StudentExamController extends Controller
 
     private function deviceHash(Request $request): string
     {
-        $token = $request->session()->get('exam_device_token');
-
-        if (! is_string($token) || strlen($token) < 32) {
-            $token = Str::random(64);
-            $request->session()->put('exam_device_token', $token);
-        }
+        $sessionKey = 'exam_device_token';
+        $cookieKey = 'exam_device_'.$request->user()->id;
+        $token = ExamBrowserToken::read($request, $sessionKey, $cookieKey) ?? Str::random(64);
+        ExamBrowserToken::remember($request, $sessionKey, $cookieKey, $token);
 
         return hash('sha256', $token);
     }

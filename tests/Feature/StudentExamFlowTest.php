@@ -923,7 +923,7 @@ class StudentExamFlowTest extends TestCase
         ])->assertRedirect(route('grading.index'))->assertSessionHasNoErrors();
 
         $attempt->refresh();
-        $this->assertSame('80.00', $attempt->score);
+        $this->assertSame('8.00', $attempt->score);
         $this->assertSame(GradingStatus::Graded, $attempt->grading_status);
         $this->assertNotNull($attempt->graded_at);
         $this->assertSame($teacher->id, $attempt->answers()->where('exam_question_id', $essay->id)->value('graded_by_user_id'));
@@ -948,20 +948,23 @@ class StudentExamFlowTest extends TestCase
         $this->actingAs($teacher)->put(route('grading.update', $attempt), [
             'manual_score' => 80,
         ])->assertRedirect(route('grading.index'))->assertSessionHasNoErrors();
-        $this->assertSame('42.00', $attempt->fresh()->score);
+        $this->assertSame('84.00', $attempt->fresh()->score);
 
         $this->put(route('grading.update', $attempt), [
             'manual_score' => 100,
+        ])->assertSessionHasErrors('manual_score');
+        $this->put(route('grading.update', $attempt), [
+            'manual_score' => 96,
         ])->assertRedirect(route('grading.index'))->assertSessionHasNoErrors();
 
         $attempt->refresh();
-        $this->assertSame('100.00', $attempt->manual_score);
-        $this->assertSame('52.00', $attempt->score);
+        $this->assertSame('96.00', $attempt->manual_score);
+        $this->assertSame('100.00', $attempt->score);
         $this->assertLessThanOrEqual(100, (float) $attempt->score);
         $component = $assignment->assessmentSubject;
         $this->actingAs(User::factory()->create(['role' => UserRole::Committee]))
             ->get(route('reports.exam-results.print', [$component->assessmentPeriod, $component->schoolClass]))
-            ->assertOk()->assertSee('Esai')->assertSee('100,00')->assertSee('52,00');
+            ->assertOk()->assertSee('Esai')->assertSee('100,00')->assertSee('96,00');
     }
 
     public function test_admin_can_reset_entire_attempt_with_audit_and_student_can_start_again(): void
@@ -1426,6 +1429,78 @@ class StudentExamFlowTest extends TestCase
         ];
     }
 
+    public function test_forty_pg_and_five_essays_sum_points_and_bank_rejects_overweight(): void
+    {
+        [, $assignment] = $this->makeExam();
+        $component = $assignment->assessmentSubject;
+        $committee = User::factory()->create(['role' => UserRole::Committee]);
+        $teacher = User::factory()->create(['role' => UserRole::Teacher]);
+        $component->update(['teacher_user_id' => $teacher->id]);
+        $component->questions()->delete();
+        foreach (range(1, 40) as $position) {
+            $component->questions()->create([
+                'position' => $position, 'question_type' => ExamQuestionType::MultipleChoice,
+                'question_text' => 'Pilihan ganda '.$position, 'points' => 2,
+                'options' => ['A' => 'Benar', 'B' => 'Salah'], 'correct_answer' => 'A',
+            ]);
+        }
+
+        $now = now();
+        $this->travelTo($now->copy()->subHours(3));
+        $this->actingAs($committee);
+        $store = route('scheduling.questions.store', $component);
+        foreach (range(1, 5) as $position) {
+            $this->post($store, [
+                'question_type' => 'essay', 'question_text' => 'Soal esai '.$position, 'points' => 4,
+            ])->assertSessionHasNoErrors();
+        }
+        $this->post($store, [
+            'question_type' => 'essay', 'question_text' => 'Bobot berlebih', 'points' => 1,
+        ])->assertSessionHasErrors('points');
+        $this->assertSame(45, $component->questions()->count());
+        $this->travelTo($now);
+
+        $attempt = $this->startAttempt($assignment);
+        $exams = app(ExamAttemptService::class);
+        $written = [];
+        foreach ($component->questions()->get() as $question) {
+            $pg = $question->question_type === ExamQuestionType::MultipleChoice;
+            $exams->saveAnswer($attempt, $question, $pg ? 'A' : 'Jawaban peserta');
+            if (! $pg) {
+                $written[] = $question->id;
+            }
+        }
+        $exams->submit($attempt);
+        $this->actingAs($teacher)->putJson(route('grading.update', $attempt), [
+            'scores' => array_combine($written, [2, 3, 4, 1, 3]),
+        ])->assertOk()->assertJsonPath('score', '93.00')
+            ->assertJsonPath('components.multiple_choice', 80)->assertJsonPath('components.essay', 13);
+        $this->putJson(route('grading.update', $attempt), [
+            'scores' => array_fill_keys($written, 4),
+        ])->assertOk()->assertJsonPath('score', '100.00');
+    }
+
+    public function test_same_browser_resumes_after_violation_without_resetting_attempt(): void
+    {
+        [$student, $assignment, $questions] = $this->makeExam();
+        $attempt = $this->startAttempt($assignment);
+        $attempt->update(['violation_count' => 1]);
+        app(ExamAttemptService::class)->saveAnswer($attempt, $questions[0], 'A');
+        $started = $attempt->started_at->toIso8601String();
+        $url = route('student.exams.show', $attempt);
+        $key = 'exam_device_'.$student->id;
+        $token = str_repeat('a', 64);
+
+        $this->actingAs($student)->withSession(['exam_device_token' => $token])
+            ->get($url)->assertOk()->assertCookie($key, $token);
+        $this->withSession(['exam_device_token' => null])->withCookie($key, $token)
+            ->get($url)->assertOk()->assertSee('Pelanggaran 1/3')->assertSessionHas('exam_device_token', $token);
+        $this->assertSame($started, $attempt->fresh()->started_at->toIso8601String());
+        $this->assertSame('A', $attempt->answers()->sole()->answer);
+        $attempt->update(['security_locked_at' => now(), 'violation_count' => 3]);
+        $this->get($url)->assertOk()->assertSee('Ujian terkunci');
+    }
+
     public function test_core_report_shows_each_score_and_recalculates_class_rank_after_essay_correction(): void
     {
         [, $assignment, [$multi, $single]] = $this->makeExam();
@@ -1475,30 +1550,35 @@ class StudentExamFlowTest extends TestCase
         $filters = ['school_class_id' => $component->school_class_id, 'page' => 1, 'per_page' => 15];
         $gradePage = route('grading.show', [$attempt, ...$filters]);
         $this->get(route('grading.index', $filters))->assertOk()->assertSee($gradePage);
+        $this->get(route('grading.index', ['q' => 'Informatika']))->assertOk()
+            ->assertSee('Peserta Uji')->assertDontSee('Matematika');
+        $this->get(route('grading.index', ['q' => 'S-001']))->assertOk()
+            ->assertSee('Peserta Uji')->assertDontSee('Peserta Lain');
+
         $this->get($gradePage)->assertOk()
             ->assertSee(route('grading.index', $filters).'#daftar-koreksi')
             ->assertSee('data-grading-form', false);
         $this->putJson(route('grading.update', $attempt), ['scores' => [$short->id => 4, $essay->id => null]])
             ->assertOk()->assertJsonPath('score', null)
-            ->assertJsonPath('components.short_answer', 100)->assertJsonPath('components.essay', null);
+            ->assertJsonPath('components.short_answer', 4)->assertJsonPath('components.essay', null);
         $this->assertNull($attempt->fresh()->score);
         $before = $this->get($report)->assertOk()->assertSee('Menunggu koreksi')->assertSee('Sementara');
         $row = $before->viewData('rows')->firstWhere('student.id', $assignment->student_id);
-        $this->assertSame(['multiple_choice' => 3.0, 'short_answer' => 100.0, 'essay' => null], $row['results'][$component->id]['components']);
+        $this->assertSame(['multiple_choice' => 3.0, 'short_answer' => 4.0, 'essay' => null], $row['results'][$component->id]['components']);
         $this->assertSame(83.5, $row['average']);
         $this->assertNull($row['rank']);
 
         $this->putJson(route('grading.update', $attempt), ['scores' => [$essay->id => 100]])
             ->assertUnprocessable()->assertJsonValidationErrors('scores.'.$essay->id);
         $this->putJson(route('grading.update', $attempt), ['scores' => [$essay->id => 3]])
-            ->assertOk()->assertJsonPath('score', '36.50')->assertJsonPath('components.essay', 50);
+            ->assertOk()->assertJsonPath('score', '10.00')->assertJsonPath('components.essay', 3);
         $after = $this->get($report)->assertOk()->assertDontSee('Menunggu koreksi');
         $row = $after->viewData('rows')->firstWhere('student.id', $assignment->student_id);
-        $this->assertSame(['multiple_choice' => 3.0, 'short_answer' => 100.0, 'essay' => 50.0], $row['results'][$component->id]['components']);
-        $this->assertSame(36.5, $row['results'][$component->id]['final']);
-        $this->assertSame(60.0, $row['average']);
-        $this->assertSame(1, $row['rank']);
-        $this->assertSame(2, $after->viewData('rows')->firstWhere('student.id', $secondStudent->student_id)['rank']);
+        $this->assertSame(['multiple_choice' => 3.0, 'short_answer' => 4.0, 'essay' => 3.0], $row['results'][$component->id]['components']);
+        $this->assertSame(10.0, $row['results'][$component->id]['final']);
+        $this->assertSame(46.75, $row['average']);
+        $this->assertSame(2, $row['rank']);
+        $this->assertSame(1, $after->viewData('rows')->firstWhere('student.id', $secondStudent->student_id)['rank']);
     }
 
     public function test_core_score_report_shows_subjects_in_one_screen_table_and_groups_them_in_print(): void

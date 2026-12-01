@@ -199,7 +199,7 @@ class QuestionBankController extends Controller
             ->paginateForDisplay()
             ->withQueryString();
         $questionCount = $assessmentSubject->questions()->count();
-        $totalPoints = (float) $assessmentSubject->questions()->sum('points');
+        $totalPoints = app(ExamScoreCalculator::class)->maximumPoints($assessmentSubject->questions()->get(['question_type', 'points']));
         $hasAttempts = $assessmentSubject->questionBankGroup()->whereHas('assignments.attempt')->exists();
         $scheduledStart = $this->banks->firstScheduledStart($members->modelKeys());
         $isLocked = $hasAttempts || $assessmentSubject->assessmentPeriod->coreQuestionDeadlinePassed($scheduledStart);
@@ -296,6 +296,7 @@ class QuestionBankController extends Controller
                     throw ValidationException::withMessages(['pdf' => 'Jenis asesmen berubah. Unggah PDF sesuai jenis soal yang berlaku.']);
                 }
                 $this->banks->synchronize($siblings);
+                app(ExamScoreCalculator::class)->assertBudget($current->questions()->lockForUpdate()->get(), $questions, field: 'pdf');
                 $position = (int) ExamQuestion::query()->whereIn('assessment_subject_id', $siblings->modelKeys())->max('position') + 1;
                 foreach ($siblings as $component) {
                     $next = $position;
@@ -392,6 +393,8 @@ class QuestionBankController extends Controller
             $siblings = $this->lockedGroup($request, $assessmentSubject);
             $this->assertEditable($siblings);
             $this->banks->synchronize($siblings);
+            $attributes = $this->questionAttributes($validated);
+            app(ExamScoreCalculator::class)->assertBudget($assessmentSubject->questions()->lockForUpdate()->get(), [$attributes]);
             $scope = ExamQuestion::query()->whereIn('assessment_subject_id', $siblings->modelKeys());
             $contextId = $this->contexts->resolve($validated, $scope, $this->attachments);
             $attachments = $this->attachments->questionAttributes($validated, 'exam');
@@ -399,7 +402,7 @@ class QuestionBankController extends Controller
 
             foreach ($siblings as $component) {
                 $component->questions()->create([
-                    ...$this->questionAttributes($validated),
+                    ...$attributes,
                     'question_context_id' => $contextId,
                     ...$attachments,
                     'position' => $position,
@@ -432,6 +435,7 @@ class QuestionBankController extends Controller
             $scope = ExamQuestion::query()->whereIn('assessment_subject_id', $siblings->modelKeys());
             $previousContext = $question->question_context_id;
             $attributes = $this->questionAttributes($validated);
+            app(ExamScoreCalculator::class)->assertBudget($assessmentSubject->questions()->lockForUpdate()->get(), [$attributes], $question->id);
             $attributes['question_context_id'] = $this->contexts->resolve($validated, $scope, $this->attachments, $previousContext);
             $attachments = $this->attachments->questionAttributes($validated, 'exam', $question);
             $attributes += $attachments;
@@ -559,7 +563,7 @@ class QuestionBankController extends Controller
             'option_e' => ['required_if:question_type,multiple_choice', 'nullable', 'string', 'max:20000'],
             ...MultipleChoiceAnswers::bankRules(),
             ...QuestionAttachments::questionRules(),
-            'points' => ['required_unless:question_type,multiple_choice', 'nullable', 'numeric', 'between:0.01,1000'],
+            'points' => ['required_unless:question_type,multiple_choice', 'nullable', 'numeric', 'decimal:0,2', 'between:0.01,100'],
         ]);
 
         return $this->questionText->normalize($validated);

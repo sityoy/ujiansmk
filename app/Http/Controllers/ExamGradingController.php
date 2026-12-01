@@ -23,6 +23,7 @@ class ExamGradingController extends Controller
     public function index(Request $request): View
     {
         $filters = $request->validate([
+            'q' => ['nullable', 'string', 'max:100'],
             'academic_year_id' => ['nullable', 'integer', 'exists:academic_years,id'],
             'assessment_period_id' => ['nullable', 'integer', 'exists:assessment_periods,id'],
             'type' => ['nullable', Rule::enum(AssessmentType::class)],
@@ -39,6 +40,17 @@ class ExamGradingController extends Controller
                 'assignment.assessmentSubject.assessmentPeriod.academicYear',
             ])
             ->where('status', AttemptStatus::Submitted)
+            ->when(filled($filters['q'] ?? null), function ($query) use ($filters): void {
+                $pattern = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $filters['q']).'%';
+                $query->where(function ($match) use ($pattern): void {
+                    $match->whereHas('assignment.student', fn ($student) => $student
+                        ->whereRaw("full_name LIKE ? ESCAPE '!'", [$pattern])
+                        ->orWhereRaw("student_number LIKE ? ESCAPE '!'", [$pattern])
+                        ->orWhereRaw("nisn LIKE ? ESCAPE '!'", [$pattern]))
+                        ->orWhereHas('assignment.assessmentSubject.subject', fn ($subject) => $subject
+                            ->whereRaw("name LIKE ? ESCAPE '!'", [$pattern]));
+                });
+            })
             ->when($filters['academic_year_id'] ?? null, fn ($query, $year) => $query
                 ->whereHas('assignment.assessmentSubject.assessmentPeriod', fn ($period) => $period->where('academic_year_id', $year)))
             ->when($filters['assessment_period_id'] ?? null, fn ($query, $period) => $query
@@ -90,6 +102,7 @@ class ExamGradingController extends Controller
             'questions' => $questions->filter(fn ($question) => $question->question_type->requiresManualGrading()),
             'answers' => $answers,
             'componentScores' => $this->componentScores($attempt, $calculator),
+            'manualLimit' => $calculator->manualLimit($questions),
         ]);
     }
 
@@ -102,8 +115,8 @@ class ExamGradingController extends Controller
         $this->authorizeGrader($request, $attempt);
         $validated = $request->validate([
             'scores' => ['nullable', 'array'],
-            'scores.*' => ['nullable', 'numeric', 'min:0'],
-            'manual_score' => ['nullable', 'numeric', 'between:0,100', 'required_without:scores'],
+            'scores.*' => ['nullable', 'numeric', 'decimal:0,2', 'min:0'],
+            'manual_score' => ['nullable', 'numeric', 'decimal:0,2', 'between:0,100', 'required_without:scores'],
         ]);
         $graded = $grading->grade(
             $attempt,
@@ -134,6 +147,7 @@ class ExamGradingController extends Controller
             $attempt->answers->keyBy('exam_question_id'),
             $attempt->manual_score === null ? null : (float) $attempt->manual_score,
             $attempt->score === null ? null : (float) $attempt->score,
+            legacy: ! $attempt->uses_point_sum && $attempt->score !== null,
         );
     }
 

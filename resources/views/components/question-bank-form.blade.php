@@ -49,7 +49,7 @@
         <p class="text-xs text-slate-400">PG bernilai maksimal 2 poin per soal. Pada PG kompleks, poin dibagi rata di antara kunci jawaban. Jumlah pilihan siswa dibatasi sesuai jumlah kunci. Lampiran pilihan dapat berupa gambar atau PDF hingga 5 MB.</p>
     </div>
     <label data-question-manual-points @if ($multipleChoice) hidden @endif class="block text-sm text-slate-300">Bobot maksimal soal
-        <input type="number" name="points" min="0.01" max="1000" step="0.01" required @disabled($multipleChoice)
+        <input type="number" name="points" min="0.01" max="100" step="0.01" required @disabled($multipleChoice)
             value="{{ $points ?? ($typeValue === 'essay' ? '7' : '3') }}" @if ($points !== null) data-points-edited @endif
             class="mt-2 w-full rounded-xl border border-white/10 bg-slate-950/70 px-4 py-3 text-sm">
     </label>

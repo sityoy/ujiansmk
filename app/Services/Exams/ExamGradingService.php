@@ -27,6 +27,13 @@ class ExamGradingService
                 fn (ExamQuestion $question): bool => $question->question_type->requiresManualGrading(),
             );
 
+            $calculator = app(ExamScoreCalculator::class);
+            if ($manualScore !== null && $manualScore > $calculator->manualLimit($questions)) {
+                throw ValidationException::withMessages([
+                    'manual_score' => 'Poin tertulis langsung melebihi bobot yang tersedia untuk ujian ini.',
+                ]);
+            }
+
             if ($manualQuestions->isEmpty() && $manualScore === null) {
                 throw ValidationException::withMessages([
                     'manual_score' => 'Masukkan nilai Essay/Isian manual untuk mengubah nilai ujian ini.',
@@ -57,19 +64,17 @@ class ExamGradingService
 
             $attempt->load('answers');
             $answers = $attempt->answers->keyBy('exam_question_id');
-            $calculator = app(ExamScoreCalculator::class);
             if ($manualScore === null && ! $calculator->writtenGroupIsGraded($manualQuestions, $answers)) {
                 return $attempt;
             }
 
-            $manualComponent = $manualScore !== null
-                ? max(0, min(100, $manualScore))
-                : $calculator->manualComponentScore($questions, $answers);
+            $manualComponent = $manualScore ?? $calculator->manualComponentScore($questions, $answers);
             $calculatedScore = $calculator->score($questions, $answers, $manualComponent);
 
             $attempt->update([
                 'score' => min(100, $calculatedScore),
                 'manual_score' => $manualComponent,
+                'uses_point_sum' => true,
                 'grading_status' => GradingStatus::Graded,
                 'graded_at' => now(),
             ]);

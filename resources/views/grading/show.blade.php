@@ -16,7 +16,7 @@
             \App\Services\Exams\ExamScoreCalculator::COMBINED_WRITTEN => 'Nilai Tertulis Gabungan',
         ];
         $listUrl = route('grading.index', request()->only(
-            'academic_year_id', 'assessment_period_id', 'type', 'school_class_id', 'grading_status', 'page', 'per_page',
+            'q', 'academic_year_id', 'assessment_period_id', 'type', 'school_class_id', 'grading_status', 'page', 'per_page',
         )).'#daftar-koreksi';
         $writtenTypes = $questions->pluck('question_type')->unique()->values();
         $directLabel = match ($writtenTypes->count()) {
@@ -45,7 +45,13 @@
                 <p data-grading-total class="mt-2 font-semibold text-emerald-300">{{ $attempt->score === null ? 'Menunggu koreksi' : number_format((float) $attempt->score, 2, ',', '.') }}</p>
             </div>
         </div>
-        <p class="mt-4 text-xs leading-5 text-slate-400">Jika ada PG dan jawaban tertulis, nilai akhir adalah rata-rata nilai PG dan nilai tertulis. Nilai tertulis mengikuti bobot soal Isian Singkat dan Esai.</p>
+        <p class="mt-4 text-xs leading-5 text-slate-400">
+            @if (!$attempt->uses_point_sum && $attempt->score !== null)
+                Nilai yang tersimpan mengikuti aturan saat koreksi sebelumnya. Simpan koreksi lagi untuk memakai penjumlahan poin.
+            @else
+                Nilai akhir dijumlahkan dari poin PG, Isian Singkat, dan Esai, maksimal 100.
+            @endif
+        </p>
     </section>
 
     <form method="POST" action="{{ route('grading.update', $attempt) }}" class="mt-6 space-y-4" data-grading-form>
@@ -70,12 +76,14 @@
             <p class="rounded-2xl border border-white/10 p-6 text-sm text-slate-500">Jika esai dikerjakan di luar sistem, masukkan nilainya pada kolom berikut.</p>
         @endforelse
 
+        @if ($manualLimit > 0)
         <section class="rounded-2xl border border-amber-400/20 bg-amber-400/[0.045] p-5">
             <label class="block text-sm font-semibold text-amber-200">{{ $directLabel }} (opsional)
-                <input type="number" name="manual_score" value="{{ old('manual_score', $questions->isEmpty() ? $attempt->manual_score : '') }}" min="0" max="100" step="0.01" placeholder="0–100" class="mt-3 w-full rounded-xl border border-white/10 bg-slate-950 px-4 py-3 text-sm text-white sm:w-56">
+                <input type="number" name="manual_score" value="{{ old('manual_score', $questions->isEmpty() && $attempt->uses_point_sum ? $attempt->manual_score : '') }}" min="0" max="{{ $manualLimit }}" step="0.01" placeholder="0–{{ $manualLimit }}" class="mt-3 w-full rounded-xl border border-white/10 bg-slate-950 px-4 py-3 text-sm text-white sm:w-56">
             </label>
-            <p class="mt-3 text-xs leading-5 text-slate-400">Isi kolom ini untuk memasukkan nilai tertulis langsung. Nilai tersebut menjadi nilai komponen tertulis dalam perhitungan nilai akhir.</p>
+            <p class="mt-3 text-xs leading-5 text-slate-400">Jika diisi, total ini menjadi komponen tertulis, maksimal {{ number_format($manualLimit, 2, ',', '.') }} poin.</p>
         </section>
+        @endif
 
         @if ($questions->isNotEmpty())
             <p class="text-xs text-slate-400">Biarkan kolom kosong jika soal belum dinilai. Isi 0 untuk memberi nilai nol.</p>
