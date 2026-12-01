@@ -263,6 +263,12 @@ class GroupedSchedulingTest extends TestCase
             ->assertSessionHasNoErrors();
         $session = $components[0]->examSessions()->sole();
         $assignment = $session->assignments()->whereHas('student', fn ($students) => $students->where('full_name', 'Peserta Bersama 33'))->sole();
+        $session->update(['room_name' => 'Lab Jadwal']);
+        \Illuminate\Support\Facades\DB::table('student_exam_rooms')->insert([
+            'assessment_period_id' => $components[0]->assessmentPeriod->id,
+            'student_id' => $assignment->student_id,
+            'room_name' => 'Lab Komputer 2',
+        ]);
         $attempt = ExamAttempt::create([
             'exam_assignment_id' => $assignment->id,
             'status' => AttemptStatus::Submitted,
@@ -329,6 +335,12 @@ class GroupedSchedulingTest extends TestCase
             ->assertViewHas('participants', fn ($rows) => $rows->total() === 1 && !isset($rows->first()->score));
         $this->get($link.'&subject_id='.$otherSubject->id.'&date=2026-11-11')
             ->assertOk()->assertSee('Tidak ada peserta sesuai filter.');
+        $this->get($link.'&room=Lab%20Komputer%202&date=2026-11-11')
+            ->assertOk()->assertSee('Lab Jadwal')->assertSee('Lab Komputer 2')
+            ->assertSee('Peserta Bersama 33')->assertDontSee('Peserta Bersama 01')
+            ->assertViewHas('participants', fn ($rows) => $rows->total() === 1 && $rows->first()->room_name === 'Lab Komputer 2');
+        $this->get($link.'&room=Lab%20Jadwal')
+            ->assertOk()->assertDontSee('Peserta Bersama 33')->assertSee('Peserta Bersama 01');
         $this->get($link.'&history=1')->assertForbidden();
         $this->get($link.'&class_scope=grade%3A10&date=2026-11-11')
             ->assertOk()->assertSee('Semua Kelas X')->assertSee('Rabu, 11 November 2026')

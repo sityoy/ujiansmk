@@ -314,7 +314,15 @@
         if (accepted && content?.contains(event.target)) event.preventDefault();
     }));
     window.addEventListener('online', check);
-    const poll = () => { if (!document.hidden && !window.examAutoSubmit) check(); };
+    let lastPoll = -Infinity;
+    const poll = () => {
+        if (document.hidden || window.examAutoSubmit) return;
+        const now = performance.now();
+        const interval = armed && !locked && !queue.length ? 29000 : 14000;
+        if (now - lastPoll < interval) return;
+        lastPoll = now;
+        check();
+    };
     // Spread periodic checks across students who open the exam at the same time.
     setTimeout(() => {
         poll();

@@ -16,7 +16,7 @@
         header p { color: #dce9f7; margin: 0; font-size: .9rem; }
         .panel { margin-top: 16px; background: #fff; border: 1px solid #d0dce9; border-radius: 16px; }
         .filters, .summary, .pagination { padding: clamp(14px, 3vw, 22px); }
-        .fields { display: grid; grid-template-columns: minmax(0, 1.2fr) repeat(3, minmax(0, 1fr)); gap: 12px; }
+        .fields { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
         label { display: grid; min-width: 0; gap: 5px; font-size: .88rem; font-weight: 650; }
         input, select, .button { min-width: 0; border: 1px solid #aabed1; border-radius: 9px; background: #fff; color: #17283d; font: inherit; padding: 9px 11px; }
         input, select { width: 100%; }
@@ -53,7 +53,19 @@
         .pagination > div { display: flex; gap: 8px; flex-wrap: wrap; }
         @media (max-width: 800px) {
             .fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-            table { min-width: 610px; }
+        }
+        @media (max-width: 640px) {
+            .table-scroll { padding: 10px; }
+            table, tbody { display: block; }
+            thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+            tbody tr { display: grid; gap: 6px; padding: 12px; border: 1px solid #d0dce9; border-radius: 10px; }
+            tbody tr + tr { margin-top: 8px; }
+            td { display: block; min-width: 0; max-width: none; padding: 0; border: 0; }
+            td[data-label] { display: grid; grid-template-columns: minmax(82px, 31%) minmax(0, 1fr); gap: 8px; align-items: start; }
+            td[data-label]::before { content: attr(data-label); color: #48627a; font-size: .8rem; font-weight: 650; }
+            td.date, td.history { min-width: 0; max-width: none; }
+            td.history { padding-top: 8px; border-top: 1px solid #e2eaf1; }
+            .status { justify-self: start; white-space: normal; }
         }
         @media (max-width: 420px) {
             .fields { grid-template-columns: 1fr; }
@@ -113,6 +125,14 @@
                         @endforeach
                     </select>
                 </label>
+                <label>Ruangan
+                    <select name="room">
+                        <option value="">Semua ruangan</option>
+                        @foreach ($rooms as $room)
+                            <option value="{{ $room }}" @selected(($filters['room'] ?? '') === $room)>{{ $room }}</option>
+                        @endforeach
+                    </select>
+                </label>
                 <label>Mata pelajaran
                     <select name="subject_id">
                         <option value="">Semua mapel</option>
@@ -159,11 +179,11 @@
                 <p class="history-notice">Tautan ini memuat status pengerjaan. Untuk melihat insiden dan riwayat penugasan, buka tautan yang dibuat panitia melalui <strong>Buat Tautan + Riwayat</strong>.</p>
             @endunless
             <div class="table-scroll" role="region" aria-label="Tabel status pengerjaan" tabindex="0">
-                <table>
-                    <thead>
-                        <tr><th scope="col">Peserta</th><th scope="col">Kelas</th><th scope="col">Mata pelajaran</th><th scope="col">Jadwal (WIB)</th><th scope="col">Status</th>@if ($includeHistory)<th scope="col">Insiden &amp; riwayat</th>@endif</tr>
+                <table role="table">
+                    <thead role="rowgroup">
+                        <tr role="row"><th scope="col">Peserta</th><th scope="col">Kelas</th><th scope="col">Ruangan</th><th scope="col">Mata pelajaran</th><th scope="col">Jadwal (WIB)</th><th scope="col">Status</th>@if ($includeHistory)<th scope="col">Insiden &amp; riwayat</th>@endif</tr>
                     </thead>
-                    <tbody>
+                    <tbody role="rowgroup">
                         @forelse ($participants as $participant)
                             @php
                                 $status = $participant->attempt_status ?? $participant->assignment_status;
@@ -176,14 +196,15 @@
                                     \Illuminate\Support\Carbon::parse($participant->ends_at),
                                 );
                             @endphp
-                            <tr>
-                                <td class="name">{{ $participant->participant_name }}</td>
-                                <td>{{ $participant->class_name }}</td>
-                                <td>{{ $participant->subject_name }}</td>
-                                <td class="date">{{ $schedule }}</td>
-                                <td><span class="status {{ $tone }}">{{ $label }}</span></td>
+                            <tr role="row">
+                                <td role="cell" class="name">{{ $participant->participant_name }}</td>
+                                <td role="cell" data-label="Kelas">{{ $participant->class_name }}</td>
+                                <td role="cell" data-label="Ruangan">{{ $participant->room_name ?? 'Belum diatur' }}</td>
+                                <td role="cell" data-label="Mapel">{{ $participant->subject_name }}</td>
+                                <td role="cell" data-label="Jadwal (WIB)" class="date">{{ $schedule }}</td>
+                                <td role="cell" data-label="Status"><span class="status {{ $tone }}">{{ $label }}</span></td>
                                 @if ($includeHistory)
-                                    <td class="history">
+                                    <td role="cell" class="history">
                                         @php
                                             $incidents = $history[$participant->assignment_id];
                                             $milestones = array_filter([
@@ -220,7 +241,7 @@
                                 @endif
                             </tr>
                         @empty
-                            <tr><td colspan="{{ $includeHistory ? 6 : 5 }}" class="empty">Tidak ada peserta sesuai filter.</td></tr>
+                            <tr role="row"><td role="cell" colspan="{{ $includeHistory ? 7 : 6 }}" class="empty">Tidak ada peserta sesuai filter.</td></tr>
                         @endforelse
                     </tbody>
                 </table>

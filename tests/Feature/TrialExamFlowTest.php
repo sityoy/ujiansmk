@@ -328,7 +328,16 @@ class TrialExamFlowTest extends TestCase
         $this->get($grade)->assertOk()->assertSee($answer);
         $this->from($grade)->put($update, ['scores' => [$essay->id => 11]])->assertSessionHasErrors('scores.'.$essay->id);
         $this->assertNull($attempt->fresh()->score);
-        $this->put($update, ['scores' => [$essay->id => 8]])->assertRedirect(route('tryouts.participants', $trial));
+        $filters = ['class_id' => $student->school_class_id, 'page' => 1, 'per_page' => 15];
+        $filteredGrade = route('tryouts.attempts.grade.edit', [$trial, $attempt, ...$filters]);
+        $this->get(route('tryouts.participants', [$trial, ...$filters]))->assertOk()->assertSee($filteredGrade);
+        $this->get($filteredGrade)->assertOk()
+            ->assertSee(route('tryouts.participants', [$trial, ...$filters]).'#peserta-uji-coba')
+            ->assertSee('data-grading-form', false);
+        $this->putJson($update, ['scores' => [$essay->id => 11]])
+            ->assertUnprocessable()->assertJsonValidationErrors('scores.'.$essay->id);
+        $this->putJson($update, ['scores' => [$essay->id => 8]])
+            ->assertOk()->assertJsonPath('score', '40.50')->assertJsonPath('grading_status', GradingStatus::Graded->label());
         $this->assertSame(GradingStatus::Graded, $attempt->fresh()->grading_status);
         $this->assertSame('40.50', $attempt->fresh()->score);
         $this->actingAs($admin)->get(route('tryouts.scores.print', $trial))->assertOk()->assertSee('40,50');

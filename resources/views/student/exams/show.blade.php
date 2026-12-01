@@ -1,8 +1,6 @@
-@extends('layouts.app')
+@extends('layouts.exam')
 
 @section('title', 'Mengerjakan Ujian')
-@section('eyebrow', 'Ujian Berlangsung')
-@section('heading', $attempt->assignment->assessmentSubject->subject->name)
 
 @inject('optionOrder', 'App\Services\Exams\StudentOptionOrder')
 
@@ -32,41 +30,36 @@
             </div>
         </div>
     @endif
-    <div class="exam-toolbar sticky top-3 z-20 mb-6 grid grid-cols-2 gap-4 rounded-2xl border border-cyan-400/30 bg-slate-950/95 px-5 py-4 shadow-xl backdrop-blur lg:grid-cols-[auto_1fr_1fr_auto] lg:items-center">
-        <div>
-            <p class="text-xs text-slate-500">Sisa waktu</p>
-            <p id="exam-timer" class="mt-1 font-mono text-xl font-semibold text-cyan-300">--:--:--</p>
-            <p class="mt-1 text-xs text-slate-400">Batas pengumpulan <time datetime="{{ $deadline->toIso8601String() }}">{{ $deadline->format('H:i') }}</time></p>
+    <header class="exam-toolbar">
+        <div class="exam-toolbar-main">
+            <div class="exam-toolbar-identity">
+                <h1>{{ $attempt->assignment->assessmentSubject->subject->name }}</h1>
+                <p>{{ $student->full_name }} · Kelas {{ $student->schoolClass?->name ?? '-' }}</p>
+            </div>
+            <div class="exam-toolbar-clock">
+                <span>Sisa waktu</span>
+                <strong id="exam-timer" class="text-cyan-300">--:--:--</strong>
+            </div>
         </div>
-        <div class="min-w-0 lg:border-l lg:border-white/10 lg:pl-4">
-            <p class="text-[0.65rem] font-semibold uppercase tracking-widest text-cyan-300">Peserta</p>
-            <p class="mt-1 truncate text-sm font-semibold text-white">{{ $student->full_name }}</p>
-            <p class="mt-1 text-xs text-slate-400">
-                NIS/NISN: {{ collect([$student->student_number, $student->nisn])->filter()->join(' / ') ?: '-' }}
-                · Kelas {{ $student->schoolClass?->name ?? '-' }}
-            </p>
+        <div class="exam-toolbar-meta">
+            <div>
+                <span id="save-status" role="status">Simpan otomatis</span>
+                <button id="retry-save" type="button" hidden class="font-semibold text-amber-300">Coba simpan lagi</button>
+            </div>
+            @if ($attempt->security_enabled)<span id="security-count" class="text-rose-300">Pelanggaran {{ $attempt->violation_count }}/{{ \App\Services\Exams\ExamSecurityService::LIMIT }}</span>@endif
+            <details class="exam-toolbar-tools">
+                <summary>Opsi tampilan</summary>
+                <div class="exam-toolbar-details">
+                    @php($session = $attempt->assignment->examSession)
+                    <p>{{ $session->formattedWindow() }} · {{ $session->duration_minutes }} menit · {{ $questions->count() }} soal</p>
+                    <p>Batas pengumpulan <time datetime="{{ $deadline->toIso8601String() }}">{{ $deadline->format('H:i') }}</time></p>
+                    <p>NIS/NISN: {{ collect([$student->student_number, $student->nisn])->filter()->join(' / ') ?: '-' }}</p>
+                </div>
+                <x-exam-text-size />
+                @unless ($attempt->security_enabled)<x-theme-picker />@endunless
+            </details>
         </div>
-        <div class="min-w-0 lg:border-l lg:border-white/10 lg:pl-4">
-            <p class="text-[0.65rem] font-semibold uppercase tracking-widest text-cyan-300">Mata Pelajaran</p>
-            <p class="mt-1 truncate text-sm font-semibold text-white">{{ $attempt->assignment->assessmentSubject->subject->name }}</p>
-            <p class="mt-1 truncate text-xs text-slate-400">{{ $attempt->assignment->assessmentSubject->assessmentPeriod->name }}</p>
-        </div>
-        <div class="text-right">
-            <p id="save-status" class="text-xs text-slate-400">Jawaban tersimpan otomatis</p>
-            <button id="retry-save" type="button" hidden class="mt-2 text-xs font-semibold text-amber-300">Coba simpan lagi</button>
-            <p class="mt-1 text-xs text-amber-300">Jangan menutup halaman ujian</p>
-            @if ($attempt->security_enabled)<p id="security-count" class="mt-1 text-xs text-rose-300">Pelanggaran {{ $attempt->violation_count }}/{{ \App\Services\Exams\ExamSecurityService::LIMIT }}</p>@endif
-        </div>
-        <x-exam-text-size />
-    </div>
-
-    <section class="rounded-3xl border border-white/10 bg-white/[0.035] p-6">
-        <x-school-logo :school="$schoolProfile" custom-only class="mb-3 rounded-lg bg-white p-1" width="44" height="44" />
-        <p class="text-xs font-semibold uppercase tracking-[0.18em] text-cyan-300">{{ $attempt->assignment->assessmentSubject->assessmentPeriod->name }}</p>
-        <h2 class="mt-2 text-2xl font-semibold text-white">{{ $attempt->assignment->assessmentSubject->subject->name }}</h2>
-        @php($session = $attempt->assignment->examSession)
-        <p class="mt-2 text-sm text-slate-400">{{ $session->formattedWindow() }} · {{ $session->duration_minutes }} menit · {{ $questions->count() }} soal</p>
-    </section>
+    </header>
 
     <fieldset id="exam-content" @disabled($attempt->security_enabled) @if($attempt->security_enabled) hidden @endif>
         @error('submission')
@@ -119,6 +112,7 @@
         const retryButton = document.getElementById('retry-save');
         const inputs = document.querySelectorAll('[data-save-url]');
         const pending = new Map();
+        const lastSaved = new Map();
         let saving = null;
         window.examAutoSubmit = false;
 
@@ -142,7 +136,11 @@
                         }).then(async response => ({response, result: await response.json().catch(() => ({}))}));
                         const {response, result} = await Promise.race([request, expired]);
                         if (result.errors?.security) window.examSecurity?.check();
-                        if (!response.ok) throw new Error(result.message || 'Jawaban gagal disimpan. Periksa koneksi atau sesi login.');
+                        if (response.redirected) throw new Error('Sesi login berubah. Hubungi pengawas sebelum melanjutkan.');
+                        if (!response.ok || result.saved !== true) {
+                            throw new Error(result.message || 'Server belum mengonfirmasi penyimpanan.');
+                        }
+                        lastSaved.set(url, answer);
                         if (pending.get(url) === answer) pending.delete(url);
                         status.textContent = `Tersimpan pukul ${result.saved_at}`;
                         status.classList.remove('text-rose-300');
@@ -164,6 +162,7 @@
             if (window.examSecurity?.isBlocked()) return;
             const answer = examAnswerValue(input);
             if (answer === null) return;
+            if (!pending.has(input.dataset.saveUrl) && lastSaved.get(input.dataset.saveUrl) === answer) return;
             pending.set(input.dataset.saveUrl, answer);
             flushAnswers();
         };
@@ -215,7 +214,7 @@
 
     </script>
     @if ($attempt->security_enabled)
-        <script src="{{ asset('js/exam-security.js') }}?v=20261130-2" defer></script>
+        <script src="{{ asset('js/exam-security.js') }}?v=20261201-1" defer></script>
     @else
         <script>
             document.addEventListener('visibilitychange', () => {

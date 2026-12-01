@@ -275,6 +275,25 @@ test('manual submission waits for saves and a failed save can be retried', async
     assert.equal(page.form.submissions, 1);
 });
 
+for (const trial of [false, true]) {
+    test(`${trial ? 'trial' : 'core'} retains a PG answer until the server confirms it`, async () => {
+        const page = setup({ trial });
+        page.inputs[0].listeners.change();
+        page.requests[0].resolve({ ok: true, redirected: trial, json: async () => ({}) });
+        await settle();
+        assert.equal(page.nodes['retry-save'].hidden, false);
+
+        const retry = page.nodes['retry-save'].listeners.click();
+        assert.deepEqual(JSON.parse(page.requests[1].options.body), { answer: 'A' });
+        page.requests[1].resolve(ok);
+        await retry;
+        assert.equal(page.nodes['retry-save'].hidden, true);
+
+        page.inputs[0].listeners.change();
+        assert.equal(page.requests.length, 2);
+    });
+}
+
 test('deadline triggers a single automatic submission using elapsed time', () => {
     const page = setup({grouped: true});
     assert.equal(page.form.hidden, true);

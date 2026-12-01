@@ -162,15 +162,15 @@ class ExamAttemptService
         $choice = $question->question_type === ExamQuestionType::MultipleChoice;
         $lookup = ['exam_attempt_id' => $attempt->id, 'exam_question_id' => $question->id];
 
+        if ($answer === '' && (! $choice || MultipleChoiceAnswers::allowsMultiple($question->correct_answer))) {
+            ExamAnswer::query()->where($lookup)->delete();
+            $attempt->update(['last_seen_at' => now()]);
+
+            return null;
+        }
+
         if ($choice) {
             $limit = MultipleChoiceAnswers::selectionLimit($question->correct_answer);
-            if ($limit > 1 && $answer === '') {
-                ExamAnswer::query()->where($lookup)->delete();
-                $attempt->update(['last_seen_at' => now()]);
-
-                return null;
-            }
-
             if (strlen($answer) > $limit) {
                 throw ValidationException::withMessages(['answer' => MultipleChoiceAnswers::limitMessage($limit)]);
             }
@@ -179,8 +179,8 @@ class ExamAttemptService
             if ($answer === null) {
                 throw ValidationException::withMessages(['answer' => 'Pilihan jawaban tidak tersedia untuk soal ini.']);
             }
-        } elseif ($answer === '' || mb_strlen($answer) > 10000) {
-            throw ValidationException::withMessages(['answer' => 'Jawaban wajib diisi dan maksimal 10.000 karakter.']);
+        } elseif (mb_strlen($answer) > 10000) {
+            throw ValidationException::withMessages(['answer' => 'Jawaban maksimal 10.000 karakter.']);
         }
 
         $correct = $choice ? $answer === $question->correct_answer : null;
