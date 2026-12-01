@@ -338,10 +338,10 @@ class TrialExamFlowTest extends TestCase
         $this->putJson($update, ['scores' => [$essay->id => 11]])
             ->assertUnprocessable()->assertJsonValidationErrors('scores.'.$essay->id);
         $this->putJson($update, ['scores' => [$essay->id => 8]])
-            ->assertOk()->assertJsonPath('score', '40.50')->assertJsonPath('grading_status', GradingStatus::Graded->label());
+            ->assertOk()->assertJsonPath('score', '9.00')->assertJsonPath('grading_status', GradingStatus::Graded->label());
         $this->assertSame(GradingStatus::Graded, $attempt->fresh()->grading_status);
-        $this->assertSame('40.50', $attempt->fresh()->score);
-        $this->actingAs($admin)->get(route('tryouts.scores.print', $trial))->assertOk()->assertSee('40,50');
+        $this->assertSame('9.00', $attempt->fresh()->score);
+        $this->actingAs($admin)->get(route('tryouts.scores.print', $trial))->assertOk()->assertSee('9,00');
     }
 
     public function test_trial_passage_reuse_and_deactivated_students_are_checked_in_the_live_exam(): void
@@ -496,7 +496,7 @@ class TrialExamFlowTest extends TestCase
         $this->assertSame(GradingStatus::Pending, $attempt->fresh()->grading_status);
         $this->put(route('tryouts.attempts.grade.update', [$trial, $attempt]), ['scores' => [$short->id => 3, $essay->id => 5]])
             ->assertSessionHasNoErrors();
-        $this->assertSame('41.00', $attempt->fresh()->score);
+        $this->assertSame('10.00', $attempt->fresh()->score);
     }
 
     public function test_trial_bank_deadlines_and_recap_are_scoped_to_the_assigned_teacher(): void
@@ -937,6 +937,30 @@ class TrialExamFlowTest extends TestCase
         $migration->down();
         $migration->up();
         $this->assertSame(2, $attempt->fresh()->security_reset_count);
+    }
+
+    public function test_guest_trial_resumes_with_the_existing_browser_token(): void
+    {
+        [$trial] = $this->makeTrial();
+        $identity = ['participant_identifier' => '1234567890', 'access_code' => 'SJR-SMKBHG'];
+        $resumeInput = $identity + ['resume_only' => '1'];
+        $this->post(route('tryout.start', $trial), $resumeInput)
+            ->assertSessionHasErrors('participant_identifier');
+        $this->assertDatabaseCount('trial_attempts', 0);
+        $response = $this->startTrial($trial, $identity)->assertRedirect();
+        $attempt = TrialAttempt::firstOrFail();
+        $attempt->update(['violation_count' => 1]);
+        $key = 'trial_attempt_token_'.$attempt->id;
+        $cookie = $response->getCookie($key);
+        $this->assertNotNull($cookie);
+
+        $this->withSession([$key => null])->post(route('tryout.start', $trial), $resumeInput)
+            ->assertSessionHasErrors('participant_identifier');
+        $this->withSession([$key => null])->withCookie($key, $cookie->getValue())
+            ->post(route('tryout.start', $trial), $resumeInput)
+            ->assertRedirect(route('tryout.show', [$trial, $attempt]));
+        $this->assertSame(1, $attempt->fresh()->violation_count);
+        $this->assertDatabaseCount('trial_attempts', 1);
     }
 
     public function test_trial_reentry_reuses_the_attempt_and_preserves_used_reset_allowance(): void

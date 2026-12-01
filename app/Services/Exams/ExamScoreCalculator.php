@@ -4,12 +4,46 @@ namespace App\Services\Exams;
 
 use App\Enums\ExamQuestionType;
 use Illuminate\Support\Collection;
+use Illuminate\Validation\ValidationException;
 
 class ExamScoreCalculator
 {
     public const COMBINED_WRITTEN = 'combined_written';
 
     public const MULTIPLE_CHOICE_POINTS = 2.0;
+
+    public function maximumPoints(iterable $questions): float
+    {
+        $maximum = 0.0;
+        foreach ($questions as $question) {
+            $type = data_get($question, 'question_type');
+            $maximum += in_array($type, [ExamQuestionType::MultipleChoice, ExamQuestionType::MultipleChoice->value], true)
+                ? self::MULTIPLE_CHOICE_POINTS : (float) data_get($question, 'points');
+        }
+
+        return round($maximum, 2);
+    }
+
+    public function assertBudget(Collection $current, array $incoming, ?int $replacing = null, string $field = 'points'): void
+    {
+        $before = $this->maximumPoints($current);
+        $kept = $replacing === null ? $current : $current->reject(fn ($question) => $question->id === $replacing);
+        $after = round($this->maximumPoints($kept) + $this->maximumPoints($incoming), 2);
+        if ($after > 100 && ($replacing === null || $after > $before)) {
+            throw ValidationException::withMessages([
+                $field => 'Total bobot menjadi '.number_format($after, 2, ',', '.').' poin. Maksimal 100 poin per bank soal.',
+            ]);
+        }
+    }
+
+    public function manualLimit(Collection $questions): float
+    {
+        $pg = $questions->filter(fn ($question) => $question->question_type === ExamQuestionType::MultipleChoice);
+        $written = $questions->diff($pg);
+        $available = max(0, 100 - $this->maximumPoints($pg));
+
+        return $written->isEmpty() ? $available : min($available, $this->maximumPoints($written));
+    }
 
     public function multipleChoiceWeight(int $questionCount): float
     {
@@ -45,11 +79,12 @@ class ExamScoreCalculator
         return $this->multipleChoiceScore($points);
     }
 
-    public function manualComponentScore(Collection $questions, Collection $answers): float
+    public function manualComponentScore(Collection $questions, Collection $answers, bool $legacy = false): float
     {
         return $this->writtenGroupScore(
             $questions->filter(fn ($question): bool => $question->question_type->requiresManualGrading()),
             $answers,
+            $legacy,
         );
     }
 
@@ -63,13 +98,14 @@ class ExamScoreCalculator
         Collection $answers,
         ?float $manualScore,
         ?float $finalScore,
+        bool $legacy = false,
     ): array {
         $groups = $questions->groupBy(fn ($question): string => $question->question_type->value);
         $scores = [];
         foreach ($groups as $type => $group) {
             $scores[$type] = match ($type) {
                 ExamQuestionType::MultipleChoice->value => $this->multipleChoiceComponentScore($group, $answers),
-                default => $this->writtenGroupIsGraded($group, $answers) ? $this->writtenGroupScore($group, $answers) : null,
+                default => $this->writtenGroupIsGraded($group, $answers) ? $this->writtenGroupScore($group, $answers, $legacy) : null,
             };
         }
 
@@ -83,7 +119,7 @@ class ExamScoreCalculator
             if ($written->count() <= 1) {
                 $scores[$written->first() ?? ExamQuestionType::Essay->value] = $manualScore;
             } elseif (! $written->every(fn (string $type): bool => $scores[$type] !== null)
-                || abs($this->manualComponentScore($questions, $answers) - $manualScore) >= 0.005) {
+                || abs($this->manualComponentScore($questions, $answers, $legacy) - $manualScore) >= 0.005) {
                 // A direct combined score does not say how the points were split.
                 $scores[self::COMBINED_WRITTEN] = $manualScore;
             }
@@ -92,7 +128,7 @@ class ExamScoreCalculator
         return $scores;
     }
 
-    private function writtenGroupScore(Collection $questions, Collection $answers): float
+    private function writtenGroupScore(Collection $questions, Collection $answers, bool $legacy): float
     {
         $maximum = (float) $questions->sum(fn ($question): float => (float) $question->points);
         if ($maximum <= 0) {
@@ -105,7 +141,7 @@ class ExamScoreCalculator
             return max(0, min($awarded, (float) $question->points));
         });
 
-        return round(min(100, ($earned / $maximum) * 100), 2);
+        return $this->multipleChoiceScore($legacy ? ($earned / $maximum) * 100 : $earned);
     }
 
     public function score(Collection $questions, Collection $answers, ?float $manualScore = null): float
@@ -113,22 +149,9 @@ class ExamScoreCalculator
         $multipleChoice = $questions->filter(
             fn ($question): bool => $question->question_type === ExamQuestionType::MultipleChoice,
         );
-        $manualQuestions = $questions->filter(
-            fn ($question): bool => $question->question_type->requiresManualGrading(),
+        return $this->multipleChoiceScore(
+            $this->multipleChoiceComponentScore($multipleChoice, $answers)
+            + ($manualScore ?? $this->manualComponentScore($questions, $answers))
         );
-        $pgScore = $this->multipleChoiceComponentScore($multipleChoice, $answers);
-        $hasManual = $manualQuestions->isNotEmpty() || $manualScore !== null;
-        $manualComponent = $manualScore !== null
-            ? max(0, min(100, $manualScore))
-            : $this->manualComponentScore($questions, $answers);
-
-        if ($multipleChoice->isNotEmpty() && $hasManual) {
-            return round(min(100, ($pgScore + $manualComponent) / 2), 2);
-        }
-        if ($hasManual) {
-            return round(min(100, $manualComponent), 2);
-        }
-
-        return round(min(100, $pgScore), 2);
     }
 }

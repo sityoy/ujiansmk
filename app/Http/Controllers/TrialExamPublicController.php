@@ -13,6 +13,7 @@ use App\Services\Attendance\Geofence;
 use App\Services\Exams\StudentQuestionSections;
 use App\Services\Exams\TrialExamAttemptService;
 use App\Services\Exams\TrialExamSecurityService;
+use App\Support\ExamBrowserToken;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -177,6 +178,15 @@ class TrialExamPublicController extends Controller
             ->lockForUpdate()->first();
 
         if ($existingAttempt) {
+            $key = $this->tokenKey($existingAttempt);
+            $token = ExamBrowserToken::read($request, $key, $key);
+            if (! $request->user()?->student && $existingAttempt->status === 'in_progress' && $token !== null
+                && hash_equals($existingAttempt->session_token_hash, hash('sha256', $token))) {
+                ExamBrowserToken::remember($request, $key, $key, $token);
+
+                return redirect()->route('tryout.show', [$trialExam, $existingAttempt]);
+            }
+
             if ($request->user()?->student?->id === $student->id && $existingAttempt->status === 'in_progress') {
                 $token = Str::random(64);
                 $existingAttempt->update([
@@ -184,13 +194,19 @@ class TrialExamPublicController extends Controller
                     'session_token_hash' => hash('sha256', $token),
                     'last_seen_at' => now(),
                 ]);
-                session()->put($this->tokenKey($existingAttempt), $token);
+                ExamBrowserToken::remember($request, $key, $key, $token);
 
                 return redirect()->route('tryout.show', [$trialExam, $existingAttempt]);
             }
 
             throw ValidationException::withMessages([
                 'participant_identifier' => 'Siswa ini sudah pernah memulai Ujian Uji Coba tersebut.',
+            ]);
+        }
+
+        if ($request->boolean('resume_only')) {
+            throw ValidationException::withMessages([
+                'participant_identifier' => 'Tidak ada percobaan aktif pada browser ini. Untuk memulai, lakukan absensi lokasi.',
             ]);
         }
 
@@ -225,7 +241,8 @@ class TrialExamPublicController extends Controller
             'total_questions' => $questionCount,
         ]);
 
-        session()->put($this->tokenKey($attempt), $token);
+        $key = $this->tokenKey($attempt);
+        ExamBrowserToken::remember($request, $key, $key, $token);
         $request->session()->forget($checkinKey);
 
         return redirect()->route('tryout.show', [$trialExam, $attempt]);
@@ -370,8 +387,10 @@ class TrialExamPublicController extends Controller
             return;
         }
 
-        $token = (string) session()->get($this->tokenKey($trialAttempt));
-        abort_unless($token !== '' && hash_equals($trialAttempt->session_token_hash, hash('sha256', $token)), 403);
+        $key = $this->tokenKey($trialAttempt);
+        $token = ExamBrowserToken::read(request(), $key, $key);
+        abort_unless($token !== null && hash_equals($trialAttempt->session_token_hash, hash('sha256', $token)), 403);
+        ExamBrowserToken::remember(request(), $key, $key, $token);
     }
 
     private function tokenKey(TrialAttempt $attempt): string

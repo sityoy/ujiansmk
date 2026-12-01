@@ -163,7 +163,7 @@ class TrialQuestionBankController extends Controller
             'questions' => $trialQuestionBank->questions()->with('context')->paginateForDisplay()->withQueryString(),
             'availableContexts' => $lockedReason ? collect() : $this->contexts->available($trialQuestionBank->questions()),
             'questionCount' => $trialQuestionBank->questions()->count(),
-            'totalPoints' => (float) $trialQuestionBank->questions()->sum('points'),
+            'totalPoints' => app(ExamScoreCalculator::class)->maximumPoints($trialQuestionBank->questions()->get(['question_type', 'points'])),
             'isLocked' => $lockedReason !== null,
             'canDeleteQuestion' => $this->lockedReason($trialQuestionBank, allowAttemptHistory: true) === null,
             'lockedReason' => $lockedReason,
@@ -278,6 +278,7 @@ class TrialQuestionBankController extends Controller
         [$question, $count] = $import->confirm($request, 'trial:'.$trialQuestionBank->id, 'trial-questions',
             function (array $questions) use ($request, $trialQuestionBank): array {
                 $this->assertEditable($request, $trialQuestionBank);
+                app(ExamScoreCalculator::class)->assertBudget($trialQuestionBank->questions()->lockForUpdate()->get(), $questions, field: 'pdf');
                 $position = (int) $trialQuestionBank->allQuestions()->reorder()->max('position') + 1;
                 $next = $position;
                 foreach ($questions as $attributes) {
@@ -364,11 +365,13 @@ class TrialQuestionBankController extends Controller
 
         $question = $this->attachments->save(function () use ($request, $trialQuestionBank, $validated): TrialQuestion {
             $this->assertEditable($request, $trialQuestionBank);
+            $attributes = $this->attributes($validated);
+            app(ExamScoreCalculator::class)->assertBudget($trialQuestionBank->questions()->lockForUpdate()->get(), [$attributes]);
             $scope = $trialQuestionBank->questions()->getQuery();
             $contextId = $this->contexts->resolve($validated, $scope, $this->attachments);
             $position = (int) $trialQuestionBank->allQuestions()->reorder()->max('position') + 1;
             return $trialQuestionBank->questions()->create([
-                ...$this->attributes($validated),
+                ...$attributes,
                 'question_context_id' => $contextId,
                 ...$this->attachments->questionAttributes($validated, 'trial'),
                 'position' => $position,
@@ -394,6 +397,7 @@ class TrialQuestionBankController extends Controller
             $scope = $trialQuestionBank->questions()->getQuery();
             $previousContext = $question->question_context_id;
             $attributes = $this->attributes($validated);
+            app(ExamScoreCalculator::class)->assertBudget($trialQuestionBank->questions()->lockForUpdate()->get(), [$attributes], $question->id);
             $attributes['question_context_id'] = $this->contexts->resolve($validated, $scope, $this->attachments, $previousContext);
             $attachments = $this->attachments->questionAttributes($validated, 'trial', $question);
             $oldPaths = [$question->question_image_path, ...array_values($question->option_file_paths ?? [])];
@@ -502,7 +506,7 @@ class TrialQuestionBankController extends Controller
         $request->mergeIfMissing(['question_type' => ExamQuestionType::MultipleChoice->value]);
         $validated = $request->validate([
             'question_type' => ['required', Rule::enum(ExamQuestionType::class)],
-            'points' => ['exclude_if:question_type,multiple_choice', 'required', 'numeric', 'between:0.01,1000', 'decimal:0,2'],
+            'points' => ['exclude_if:question_type,multiple_choice', 'required', 'numeric', 'between:0.01,100', 'decimal:0,2'],
             'text_format' => ['nullable', Rule::in(['plain', 'html'])],
             'question_text' => ['required', 'string', 'max:20000'],
             'statement' => ['nullable', 'string', 'max:20000'],

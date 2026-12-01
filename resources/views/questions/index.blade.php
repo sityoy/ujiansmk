@@ -14,7 +14,7 @@
         <a href="{{ route('question-bank.index') }}" class="text-xs font-medium text-violet-300">← Kembali ke daftar bank soal</a>
         <p class="mt-5 text-xs font-semibold uppercase tracking-[0.18em] text-violet-300">{{ $assessmentSubject->assessmentPeriod->name }}</p>
         <h2 class="mt-2 text-2xl font-semibold text-white">{{ $assessmentSubject->subject->name }} · Kelas {{ $gradeLevel }}</h2>
-        <p class="mt-2 text-sm text-slate-400">{{ $assessmentSubject->assessmentPeriod->academicYear->name }} · {{ $questionCount }} soal · Total bobot {{ number_format($totalPoints, 2, ',', '.') }}</p>
+        <p class="mt-2 text-sm text-slate-400">{{ $assessmentSubject->assessmentPeriod->academicYear->name }} · {{ $questionCount }} soal · Total bobot {{ number_format($totalPoints, 2, ',', '.') }} dari 100 poin</p>
         <p class="mt-2 text-xs text-cyan-200">Rombel {{ $rombelNames }} · Guru {{ $assessmentSubject->teacher?->name ?? "belum ditetapkan" }}</p>
         <x-core-question-deadline :period="$assessmentSubject->assessmentPeriod" :scheduled-start="$scheduledStart" class="mt-3 text-sm" />
         @if (auth()->user()->role !== \App\Enums\UserRole::Teacher)

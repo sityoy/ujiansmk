@@ -69,6 +69,8 @@
                     <span>Saya sudah membaca dan memahami aturan serta siap memulai ujian.</span>
                 </label>
                 <button type="submit" disabled class="attendance-start w-full rounded-xl px-4 py-3 font-semibold">Mulai ujian uji coba</button>
+                <button type="submit" name="resume_only" value="1"
+                    class="w-full rounded-xl border border-cyan-400/30 px-4 py-3 font-semibold text-cyan-200">Lanjutkan ujian uji coba</button>
             </form>
         @endif
     </div>

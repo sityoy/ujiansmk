@@ -261,6 +261,7 @@ class ExamAttemptService
                 'status' => AttemptStatus::Submitted,
                 'submitted_at' => now(),
                 'last_seen_at' => now(),
+                'uses_point_sum' => true,
                 'score' => $requiresManualGrading
                     ? null
                     : $calculatedScore,

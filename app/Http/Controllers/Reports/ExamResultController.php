@@ -103,6 +103,7 @@ class ExamResultController extends Controller
                 $answers,
                 $attempt->manual_score === null ? null : (float) $attempt->manual_score,
                 $attempt->score === null ? null : (float) $attempt->score,
+                legacy: ! $attempt->uses_point_sum && $attempt->score !== null,
             );
             $componentsBySubject[$subject->id] = ($componentsBySubject[$subject->id] ?? []) + $components;
             $results[$attempt->assignment->student_id][$subject->id] = [

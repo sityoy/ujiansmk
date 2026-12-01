@@ -10,6 +10,11 @@
         <p class="mt-2 text-sm leading-6 text-slate-400">Menampilkan jawaban manual dari ATS, ASAS, AAT, UUB, dan periode lainnya. Guru hanya melihat mapel/kelas yang ditugaskan kepadanya.</p>
     </section>
     <form method="GET" class="mt-6 grid gap-3 rounded-2xl border border-white/10 bg-slate-950/40 p-4 md:grid-cols-2 xl:grid-cols-6">
+        <label class="grid gap-1 text-xs text-slate-400 md:col-span-2">
+            Cari jawaban peserta
+            <input type="search" name="q" maxlength="100" value="{{ $filters['q'] ?? '' }}" placeholder="Nama, NIS, NISN, atau mapel"
+                class="rounded-xl border border-white/10 bg-slate-950 px-3 py-2.5 text-sm text-white">
+        </label>
         <select name="academic_year_id" class="rounded-xl border border-white/10 bg-slate-950 px-3 py-2.5 text-sm">
             <option value="">Semua tahun pelajaran</option>
             @foreach ($academicYears as $year)<option value="{{ $year->id }}" @selected(($filters['academic_year_id'] ?? '') == $year->id)>{{ $year->name }}</option>@endforeach
@@ -52,7 +57,7 @@
                             <td class="px-5 py-4"><a href="{{ route('grading.show', [$attempt, ...$returnFilters]) }}" class="rounded-lg border border-violet-400/30 px-3 py-2 text-xs font-semibold text-violet-200">{{ $attempt->grading_status->value === 'graded' ? 'Periksa ulang' : 'Mulai koreksi' }}</a></td>
                         </tr>
                     @empty
-                        <tr><td colspan="6" class="px-6 py-12 text-center text-slate-500">Belum ada jawaban isian atau esai yang menunggu koreksi.</td></tr>
+                        <tr><td colspan="6" class="px-6 py-12 text-center text-slate-500">Tidak ada jawaban sesuai pencarian dan filter.</td></tr>
                     @endforelse
                 </tbody>
             </table>
