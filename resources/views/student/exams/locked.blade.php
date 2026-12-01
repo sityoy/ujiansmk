@@ -28,5 +28,5 @@
     @else
         <p class="mt-5 text-sm text-slate-300">Soal nomor {{ implode(', ', \App\Services\Exams\StudentQuestionSections::numbersFor($questions, $unanswered->modelKeys())) }} belum dijawab. Hubungi pengawas agar Anda bisa melanjutkan dan mengerjakan soal tersebut.</p>
     @endif
-    <script src="{{ asset('js/exam-security.js') }}?v=20261130-2" defer></script>
+    <script src="{{ asset('js/exam-security.js') }}?v=20261201-2" defer></script>
 @endsection

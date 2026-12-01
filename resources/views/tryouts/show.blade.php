@@ -52,13 +52,13 @@
                     <button id="retry-save" type="button" hidden class="font-semibold text-amber-300">Coba simpan lagi</button>
                 </div>
                 <span id="security-count" class="text-rose-300">Pelanggaran {{ $attempt->violation_count }}/{{ \App\Services\Exams\TrialExamSecurityService::LIMIT }}</span>
-                <details class="exam-toolbar-tools">
-                    <summary>Opsi tampilan</summary>
-                    <p class="exam-toolbar-details">Nomor peserta: {{ $attempt->participant_identifier ?: '-' }} · {{ $questions->count() }} soal</p>
-                    <x-exam-text-size />
-                </details>
             </div>
         </header>
+        <details class="exam-display-options" open>
+            <summary>Opsi tampilan</summary>
+            <p class="exam-toolbar-details">Nomor peserta: {{ $attempt->participant_identifier ?: '-' }} · {{ $questions->count() }} soal</p>
+            <x-exam-text-size />
+        </details>
 
         <fieldset id="exam-content" disabled hidden>
             @error('submission')
@@ -199,5 +199,5 @@
         updateTimer();
         setInterval(updateTimer, 1000);
     </script>
-    <script src="{{ asset('js/exam-security.js') }}?v=20261201-1" defer></script>
+    <script src="{{ asset('js/exam-security.js') }}?v=20261201-2" defer></script>
 @endsection

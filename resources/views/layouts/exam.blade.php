@@ -8,7 +8,7 @@
     <title>@yield('title', 'Ujian') — {{ $schoolProfile?->name ?? 'Sistem Ujian Sekolah' }}</title>
     <script src="{{ asset('js/theme.js') }}?v=2"></script>
     @vite(['resources/css/app.css'])
-    <link rel="stylesheet" href="{{ asset('css/exam-live.css') }}?v=1">
+    <link rel="stylesheet" href="{{ asset('css/exam-live.css') }}?v=2">
 </head>
 <body class="exam-live tryout-page min-h-screen bg-slate-950 text-slate-100 antialiased">
     <main class="exam-live-main">@yield('content')</main>
