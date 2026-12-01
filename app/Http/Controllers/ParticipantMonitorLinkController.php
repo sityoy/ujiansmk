@@ -55,6 +55,7 @@ class ParticipantMonitorLinkController extends Controller
             'subject_id' => ['nullable', 'integer', 'min:1'],
             'class_id' => ['nullable', 'integer', 'min:1'],
             'class_scope' => ['nullable', 'string', 'max:30', 'regex:/^(?:grade:(?:[1-9]|1[0-2])|class:[1-9][0-9]{0,17})$/'],
+            'room' => ['nullable', 'string', 'max:100'],
             'q' => ['nullable', 'string', 'max:100'],
             'date' => ['nullable', 'date_format:Y-m-d'],
             'page' => ['nullable', 'integer', 'min:1'],
@@ -93,6 +94,7 @@ class ParticipantMonitorLinkController extends Controller
         $dayOptions = $date ? $options->where('schedule_day', $date) : $options;
         $subjectOptions = $dayOptions->filter(fn ($option) => (! $classId || (int) $option->class_id === (int) $classId)
             && (! $grade || (int) $option->grade_level === (int) $grade));
+        $roomName = "COALESCE(NULLIF(TRIM(monitor_room.room_name), ''), NULLIF(TRIM(exam_sessions.room_name), ''), NULLIF(TRIM(students.room_name), ''))";
         $columns = [
             'students.full_name as participant_name', 'school_classes.name as class_name', 'subjects.name as subject_name',
             'exam_sessions.starts_at', 'exam_sessions.ends_at', 'exam_assignments.status as assignment_status',
@@ -104,22 +106,32 @@ class ParticipantMonitorLinkController extends Controller
                 'monitor_attempt.violation_count', 'monitor_attempt.security_locked_at', 'monitor_attempt.security_enabled');
         }
 
-        $participants = ExamAssignment::query()->visibleInRoster()
+        $roster = ExamAssignment::query()->visibleInRoster()
             ->whereIn('exam_assignments.exam_session_id', $sessions->select('exam_sessions.id'))
             ->join('students', 'students.id', '=', 'exam_assignments.student_id')
             ->join('exam_sessions', 'exam_sessions.id', '=', 'exam_assignments.exam_session_id')
             ->join('assessment_subjects', 'assessment_subjects.id', '=', 'exam_sessions.assessment_subject_id')
             ->join('school_classes', 'school_classes.id', '=', 'assessment_subjects.school_class_id')
             ->join('subjects', 'subjects.id', '=', 'assessment_subjects.subject_id')
-            ->leftJoin('exam_attempts as monitor_attempt', 'monitor_attempt.exam_assignment_id', '=', 'exam_assignments.id')
-            ->when($filters['date'] ?? null, fn (Builder $query, $date) => $query->whereDate('exam_sessions.starts_at', $date))
+            ->leftJoin('student_exam_rooms as monitor_room', fn ($join) => $join
+                ->on('monitor_room.student_id', '=', 'exam_assignments.student_id')
+                ->on('monitor_room.assessment_period_id', '=', 'assessment_subjects.assessment_period_id'))
+            ->when($date, fn (Builder $query, string $day) => $query
+                ->where('exam_sessions.starts_at', '>=', $day.' 00:00:00')
+                ->where('exam_sessions.starts_at', '<', Carbon::parse($day)->addDay()->toDateTimeString()))
             ->when($filters['subject_id'] ?? null, fn (Builder $query, $id) => $query->where('subjects.id', $id))
             ->when($classId, fn (Builder $query, $id) => $query->where('school_classes.id', $id))
-            ->when($grade, fn (Builder $query, $level) => $query->where('school_classes.grade_level', $level))
+            ->when($grade, fn (Builder $query, $level) => $query->where('school_classes.grade_level', $level));
+        $rooms = (clone $roster)->toBase()->whereRaw("{$roomName} IS NOT NULL")
+            ->selectRaw("{$roomName} as room_name")->distinct()->get()->pluck('room_name');
+
+        $participants = $roster
+            ->leftJoin('exam_attempts as monitor_attempt', 'monitor_attempt.exam_assignment_id', '=', 'exam_assignments.id')
+            ->when(isset($filters['room']), fn (Builder $query) => $query->whereRaw("{$roomName} = ?", [$filters['room']]))
             ->when(isset($filters['q']), fn (Builder $query) => $query->where('students.full_name', 'like', '%'.$filters['q'].'%'))
             ->orderByDesc('exam_sessions.starts_at')->orderBy('school_classes.name')
             ->orderBy('students.full_name')->orderBy('exam_assignments.id')
-            ->select($columns)->paginateForDisplay()->fragment('participant-list');
+            ->select($columns)->selectRaw("{$roomName} as room_name")->paginateForDisplay()->fragment('participant-list');
 
         $link = $request->only('expires', 'history', 'signature');
         $path = route('participant-monitor.show', $academicYear);
@@ -134,6 +146,8 @@ class ParticipantMonitorLinkController extends Controller
             'selectedSubject' => $options->firstWhere('subject_id', $filters['subject_id'] ?? null)?->subject_name,
             'classes' => $options->unique('class_id')->sortBy('class_name', SORT_NATURAL | SORT_FLAG_CASE)->groupBy('grade_level')->sortKeys(),
             'dates' => $dateOptions,
+            'rooms' => $rooms->when(isset($filters['room']), fn (Collection $rooms) => $rooms->push($filters['room']))
+                ->unique()->sort(SORT_NATURAL | SORT_FLAG_CASE),
             'classScope' => $classScope,
             'includeHistory' => $includeHistory,
             'history' => $includeHistory ? $this->incidentHistory($participants->getCollection()) : [],

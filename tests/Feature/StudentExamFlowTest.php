@@ -223,7 +223,10 @@ class StudentExamFlowTest extends TestCase
             ->assertSee('data-exam-text-controls', false)->assertSee('exam-written-answer', false);
 
         $this->putJson(route('student.exams.answer', [$attempt, $questions[0]]), ['answer' => 'A'])->assertOk();
-        $this->putJson(route('student.exams.answer', [$attempt, $questions[1]]), ['answer' => '   '])->assertUnprocessable();
+        $this->putJson(route('student.exams.answer', [$attempt, $questions[1]]), ['answer' => 'Jawaban sementara'])->assertOk();
+        $this->putJson(route('student.exams.answer', [$attempt, $questions[1]]), ['answer' => '   '])
+            ->assertOk()->assertJsonPath('saved', true);
+        $this->assertDatabaseMissing('exam_answers', ['exam_attempt_id' => $attempt->id, 'exam_question_id' => $questions[1]->id]);
         $this->from($show)->post($submit)->assertSessionHasErrors('submission');
         $attempt->update(['security_locked_at' => now(), 'violation_count' => 2]);
         $this->get($show)->assertOk()->assertSee('Soal nomor 2 belum dijawab.')->assertDontSee('data-submit-cancel', false);

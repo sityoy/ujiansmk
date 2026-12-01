@@ -1,0 +1,66 @@
+.exam-live-main {
+    width: min(calc(100% - 24px), 960px);
+    margin-inline: auto;
+    padding-block: 8px 24px;
+}
+
+.exam-live .exam-toolbar {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    padding: 8px 12px;
+    margin-bottom: 12px;
+    border: 1px solid #475569;
+    border-radius: 12px;
+    background: #0f172a;
+    color: #f1f5f9;
+    box-shadow: none;
+}
+
+html[data-theme='light'] .exam-live .exam-toolbar {
+    background: #f8fafc;
+    color: #0f172a;
+    border-color: #cbd5e1;
+    box-shadow: none;
+}
+
+.exam-toolbar-main {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.exam-toolbar-identity { min-width: 0; }
+.exam-toolbar-identity h1,
+.exam-toolbar-identity p { overflow-wrap: anywhere; line-height: 1.25; }
+.exam-toolbar-identity h1 { font-size: .95rem; font-weight: 700; }
+.exam-toolbar-identity p { margin-top: 2px; font-size: .76rem; }
+.exam-toolbar-clock { flex: none; text-align: right; font-variant-numeric: tabular-nums; }
+.exam-toolbar-clock span { display: block; font-size: .72rem; }
+.exam-toolbar-clock strong { display: block; font-size: 1.05rem; }
+
+.exam-toolbar-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 8px;
+    margin-top: 5px;
+    font-size: .73rem;
+}
+
+.exam-toolbar-tools summary { cursor: pointer; font-weight: 600; }
+.exam-toolbar-details { margin-block: 5px; overflow-wrap: anywhere; }
+html[data-theme='light'] .exam-toolbar-clock strong { color: #155e75; }
+.exam-live .exam-text-controls { border: 0; padding-top: 5px; }
+.exam-live #exam-content { min-inline-size: 0; }
+.exam-live #exam-content :is(input[type='radio'], input[type='checkbox']) { flex: none; margin-top: .22em; }
+.exam-live .exam-choice-label:has(input:checked) { outline: 2px solid #0e7490; outline-offset: -2px; border-radius: 12px; }
+
+@media (max-width: 500px) {
+    .exam-live-main { width: calc(100% - 16px); }
+    .exam-live .exam-toolbar { padding: 7px 9px; }
+    .exam-live #exam-content article { padding: .9rem; }
+    .exam-live #exam-content .exam-choice-label { padding: .6rem .7rem; }
+}

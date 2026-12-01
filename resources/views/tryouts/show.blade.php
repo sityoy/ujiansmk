@@ -1,4 +1,4 @@
-@extends('layouts.tryout')
+@extends('layouts.exam')
 
 @section('title', $trialExam->title)
 
@@ -35,28 +35,30 @@
 
     <form id="trial-form" method="POST" action="{{ route('tryout.submit', [$trialExam, $attempt]) }}" data-question-count="{{ $questions->count() }}">
         @csrf
-        <div class="exam-toolbar sticky top-0 z-10 mb-6 grid grid-cols-2 gap-4 rounded-2xl border border-white/10 bg-slate-950/95 p-4 shadow-xl lg:grid-cols-[1fr_1fr_auto_auto] lg:items-center">
-            <div class="min-w-0">
-                <p class="text-[0.65rem] font-semibold uppercase tracking-widest text-cyan-300">Peserta Uji Coba</p>
-                <p class="mt-1 truncate font-semibold text-white">{{ $attempt->participant_name }}</p>
-                <p class="mt-1 text-xs text-slate-400">Nomor peserta: {{ $attempt->participant_identifier ?: '-' }}</p>
+        <header class="exam-toolbar">
+            <div class="exam-toolbar-main">
+                <div class="exam-toolbar-identity">
+                    <h1>{{ $trialExam->questionBank->subject->name }}</h1>
+                    <p>{{ $attempt->participant_name }} · Uji Coba</p>
+                </div>
+                <div class="exam-toolbar-clock">
+                    <span>Sisa waktu</span>
+                    <strong id="timer" class="text-amber-200">--:--</strong>
+                </div>
             </div>
-            <div class="min-w-0 lg:border-l lg:border-white/10 lg:pl-4">
-                <p class="text-[0.65rem] font-semibold uppercase tracking-widest text-cyan-300">Mata Pelajaran</p>
-                <p class="mt-1 truncate font-semibold text-white">{{ $trialExam->questionBank->subject->name }}</p>
-                <p class="mt-1 truncate text-xs text-slate-400">{{ $trialExam->title }} · {{ $questions->count() }} soal</p>
+            <div class="exam-toolbar-meta">
+                <div>
+                    <span id="save-status" role="status">Simpan otomatis</span>
+                    <button id="retry-save" type="button" hidden class="font-semibold text-amber-300">Coba simpan lagi</button>
+                </div>
+                <span id="security-count" class="text-rose-300">Pelanggaran {{ $attempt->violation_count }}/{{ \App\Services\Exams\TrialExamSecurityService::LIMIT }}</span>
+                <details class="exam-toolbar-tools">
+                    <summary>Opsi tampilan</summary>
+                    <p class="exam-toolbar-details">Nomor peserta: {{ $attempt->participant_identifier ?: '-' }} · {{ $questions->count() }} soal</p>
+                    <x-exam-text-size />
+                </details>
             </div>
-            <div class="text-right">
-                <p class="text-[0.65rem] font-semibold uppercase tracking-widest text-slate-500">Sisa waktu</p>
-                <span id="timer" class="mt-1 inline-flex rounded-xl bg-amber-400/10 px-3 py-2 font-mono text-amber-200">--:--</span>
-                <p id="save-status" class="mt-2 text-xs text-slate-500">Jawaban tersimpan otomatis</p>
-                <button id="retry-save" type="button" hidden class="mt-2 rounded-lg border border-rose-300/30 px-3 py-2 text-xs text-rose-200">Coba simpan lagi</button>
-            </div>
-            <div class="flex items-center justify-end">
-                <span id="security-count" class="rounded-xl bg-rose-400/10 px-3 py-2 text-xs text-rose-200">Pelanggaran {{ $attempt->violation_count }}/{{ \App\Services\Exams\TrialExamSecurityService::LIMIT }}</span>
-            </div>
-            <x-exam-text-size />
-        </div>
+        </header>
 
         <fieldset id="exam-content" disabled hidden>
             @error('submission')
@@ -107,6 +109,7 @@
         const retryButton = document.getElementById('retry-save');
         const inputs = document.querySelectorAll('[data-save-url]');
         const pending = new Map();
+        const lastSaved = new Map();
         let saving = null;
         window.examAutoSubmit = false;
 
@@ -130,7 +133,11 @@
                         }).then(async response => ({response, result: await response.json().catch(() => ({}))}));
                         const {response, result} = await Promise.race([request, expired]);
                         if (result.errors?.security) window.examSecurity?.check();
-                        if (!response.ok) throw new Error(result.message || 'Jawaban gagal disimpan.');
+                        if (response.redirected) throw new Error('Sesi login berubah. Hubungi pengawas sebelum melanjutkan.');
+                        if (!response.ok || result.saved !== true) {
+                            throw new Error(result.message || 'Server belum mengonfirmasi penyimpanan.');
+                        }
+                        lastSaved.set(url, answer);
                         if (pending.get(url) === answer) pending.delete(url);
                         saveStatus.textContent = 'Tersimpan pukul ' + result.saved_at;
                         saveStatus.classList.remove('text-rose-300');
@@ -154,6 +161,7 @@
                 if (window.examSecurity?.isBlocked()) return;
                 const answer = examAnswerValue(input);
                 if (answer === null) return;
+                if (!pending.has(input.dataset.saveUrl) && lastSaved.get(input.dataset.saveUrl) === answer) return;
                 pending.set(input.dataset.saveUrl, answer);
                 flushAnswers();
             };
@@ -191,5 +199,5 @@
         updateTimer();
         setInterval(updateTimer, 1000);
     </script>
-    <script src="{{ asset('js/exam-security.js') }}?v=20261130-2" defer></script>
+    <script src="{{ asset('js/exam-security.js') }}?v=20261201-1" defer></script>
 @endsection
