@@ -13,6 +13,7 @@ function setup({ supported = true, denied = false, initiallyLocked = false, stor
     let focused = true;
     const root = element({ dataset: { stateUrl: '/state', eventUrl: '/events', indexUrl: '/exams', attemptId: '1', locked: initiallyLocked ? '1' : '0' } });
     const nodes = Object.fromEntries(['security-panel', 'security-title', 'security-message', 'security-network', 'security-continue', 'security-count'].map(id => [id, element()]));
+    nodes['security-gesture-notice'] = element({hidden: true});
     nodes['exam-security'] = root;
     nodes['exam-device-ready'] = element({checked: prepared, focus() { this.focused = true; }});
     nodes['exam-lite-mode'] = element({checked: false});
@@ -57,8 +58,10 @@ function setup({ supported = true, denied = false, initiallyLocked = false, stor
                 const event = JSON.parse(options.body);
                 if (!processed.has(event.event_id)) {
                     processed.add(event.event_id);
-                    page.state.violations = Math.min(2, page.state.violations + 1);
-                    page.state.locked = page.state.violations >= 2;
+                    if (event.category !== 'gesture_warning') {
+                        page.state.violations = Math.min(2, page.state.violations + 1);
+                        page.state.locked = page.state.violations >= 2;
+                    }
                 }
             }
             return { ok: true, json: async () => ({ ...page.state }) };
@@ -251,7 +254,7 @@ test('typing and keyboard closure do not count as split screen but width reducti
     assert.equal(page.posts[0].category, 'viewport_change');
 });
 
-test('brief focus loss, scrolling at the top edge and multi-touch are not violations', async () => {
+test('brief focus loss, ordinary scrolling and multi-touch do not generate warnings', async () => {
     const page = setup({fakeTimeouts: true});
     await page.enter();
     page.setFocus(false);
@@ -261,10 +264,10 @@ test('brief focus loss, scrolling at the top edge and multi-touch are not violat
     page.fireTimeout(1200);
 
     const touch = (type, ...positions) => page.doc.dispatchEvent({
-        type, touches: positions.map(clientY => ({clientY})), cancelable: true, preventDefault() {},
+        type, touches: positions.map(clientY => ({clientX: 100, clientY})),
     });
-    touch('touchstart', 8);
-    touch('touchmove', 115);
+    touch('touchstart', 95);
+    touch('touchmove', 20);
     touch('touchcancel');
     touch('touchstart', 8, 32);
     touch('touchend');
@@ -272,6 +275,30 @@ test('brief focus loss, scrolling at the top edge and multi-touch are not violat
     await settle();
     assert.equal(page.posts.length, 0);
     assert.equal(page.win.examSecurity.isBlocked(), false);
+});
+
+test('a swipe from a screen edge warns first while leaving exam answers available', async () => {
+    const page = setup({fakeTimeouts: true});
+    await page.enter();
+    page.fail = true;
+    page.doc.dispatchEvent({type: 'touchstart', touches: [{clientX: 100, clientY: 8}]});
+    page.doc.dispatchEvent({type: 'touchmove', touches: [{clientX: 102, clientY: 58}]});
+    await settle();
+    assert.equal(page.posts[0].category, 'gesture_warning');
+    assert.match(page.nodes['security-gesture-notice'].textContent, /Tetap di layar ujian/);
+    assert.equal(page.nodes['security-gesture-notice'].hidden, false);
+    assert.equal(page.win.examSecurity.isBlocked(), false);
+
+    page.fail = false;
+    await page.win.examSecurity.check();
+    assert.equal(page.posts[1].event_id, page.posts[0].event_id);
+    assert.equal(page.state.violations, 0);
+
+    page.doc.hidden = true;
+    page.doc.listeners.visibilitychange();
+    await settle();
+    assert.equal(page.posts[2].category, 'tab_hidden');
+    assert.equal(page.state.violations, 1);
 });
 
 test('visual viewport changes and rotation avoid false positives while layout shrink still counts', async () => {

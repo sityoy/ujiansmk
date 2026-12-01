@@ -91,6 +91,7 @@ Route::middleware(['auth', 'active'])->group(function (): void {
                     ->middleware('throttle:10,1,attendance')
                     ->name('attendance.store');
                 Route::post('/exams/{assignment}/start', [StudentExamController::class, 'start'])->name('exams.start');
+                Route::get('/exams/{assignment}/history', [StudentExamController::class, 'history'])->name('exams.history');
                 Route::get('/attempts/{attempt}', [StudentExamController::class, 'show'])->name('exams.show');
                 Route::get('/attempts/{attempt}/result', [StudentExamController::class, 'result'])->name('exams.result');
                 Route::get('/attempts/{attempt}/security', [StudentExamController::class, 'securityState'])

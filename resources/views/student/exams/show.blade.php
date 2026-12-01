@@ -49,6 +49,7 @@
             @if ($attempt->security_enabled)<span id="security-count" class="text-rose-300">Pelanggaran {{ $attempt->violation_count }}/{{ \App\Services\Exams\ExamSecurityService::LIMIT }}</span>@endif
         </div>
     </header>
+    @if ($attempt->security_enabled)<x-exam-gesture-notice />@endif
     <details class="exam-display-options" open>
         <summary>Opsi tampilan</summary>
         <div class="exam-toolbar-details">
@@ -214,7 +215,7 @@
 
     </script>
     @if ($attempt->security_enabled)
-        <script src="{{ asset('js/exam-security.js') }}?v=20261201-2" defer></script>
+        <script src="{{ asset('js/exam-security.js') }}?v=20261201-3" defer></script>
     @else
         <script>
             document.addEventListener('visibilitychange', () => {

@@ -125,6 +125,7 @@
                         <x-attendance-feedback state="pending" title="Menunggu jadwal"
                             :message="'Absensi sudah terverifikasi. Ujian dapat dimulai pukul '.$session->starts_at->copy()->timezone('Asia/Jakarta')->format('H.i').' WIB.'" class="w-full" />
                     @endif
+                    <a href="{{ route('student.exams.history', $assignment) }}" class="rounded-xl border border-white/20 px-4 py-2 text-sm font-semibold text-cyan-300">Riwayat penugasan &amp; pengawasan</a>
                 </div>
             </article>
         @empty

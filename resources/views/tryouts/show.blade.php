@@ -54,6 +54,7 @@
                 <span id="security-count" class="text-rose-300">Pelanggaran {{ $attempt->violation_count }}/{{ \App\Services\Exams\TrialExamSecurityService::LIMIT }}</span>
             </div>
         </header>
+        <x-exam-gesture-notice />
         <details class="exam-display-options" open>
             <summary>Opsi tampilan</summary>
             <p class="exam-toolbar-details">Nomor peserta: {{ $attempt->participant_identifier ?: '-' }} · {{ $questions->count() }} soal</p>
@@ -199,5 +200,5 @@
         updateTimer();
         setInterval(updateTimer, 1000);
     </script>
-    <script src="{{ asset('js/exam-security.js') }}?v=20261201-2" defer></script>
+    <script src="{{ asset('js/exam-security.js') }}?v=20261201-3" defer></script>
 @endsection

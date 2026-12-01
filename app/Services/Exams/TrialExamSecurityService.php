@@ -19,6 +19,7 @@ class TrialExamSecurityService
         'viewport_change',
         'restricted_action',
         'navigation_attempt',
+        ExamSecurityService::GESTURE_WARNING,
     ];
 
     public function state(TrialAttempt $attempt): array
@@ -48,6 +49,11 @@ class TrialExamSecurityService
                 return $this->state($attempts->submit($attempt, [], true));
             }
             if ($attempt->security_locked_at || $attempt->securityIncidents()->where('event_id', $eventId)->exists()) {
+                return $this->state($attempt);
+            }
+            if ($category === ExamSecurityService::GESTURE_WARNING) {
+                ExamSecurityService::recordGestureWarning($attempt->securityIncidents(), $eventId);
+
                 return $this->state($attempt);
             }
 
