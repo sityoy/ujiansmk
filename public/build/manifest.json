@@ -1,13 +1,4 @@
 {
-  "../../.cbt-maint/report-downloads/node_modules/html2canvas/dist/html2canvas.js": {
-    "file": "assets/html2canvas-DCcDvdvP.js",
-    "name": "html2canvas",
-    "src": "../../.cbt-maint/report-downloads/node_modules/html2canvas/dist/html2canvas.js",
-    "isDynamicEntry": true,
-    "imports": [
-      "_rolldown-runtime-hePW80VL.js"
-    ]
-  },
   "_preload-helper-B6JZccWF.js": {
     "file": "assets/preload-helper-B6JZccWF.js",
     "name": "preload-helper"
@@ -16,8 +7,17 @@
     "file": "assets/rolldown-runtime-hePW80VL.js",
     "name": "rolldown-runtime"
   },
+  "node_modules/html2canvas/dist/html2canvas.js": {
+    "file": "assets/html2canvas-DCcDvdvP.js",
+    "name": "html2canvas",
+    "src": "node_modules/html2canvas/dist/html2canvas.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "_rolldown-runtime-hePW80VL.js"
+    ]
+  },
   "resources/css/app.css": {
-    "file": "assets/app-DGK5K_Sm.css",
+    "file": "assets/app-CDpOHnBJ.css",
     "name": "app",
     "names": [
       "app.css"
@@ -48,7 +48,7 @@
       "resources/js/question-bank-report.js"
     ],
     "dynamicImports": [
-      "../../.cbt-maint/report-downloads/node_modules/html2canvas/dist/html2canvas.js"
+      "node_modules/html2canvas/dist/html2canvas.js"
     ]
   },
   "resources/js/question-bank-report.js": {
