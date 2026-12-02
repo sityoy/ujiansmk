@@ -54,6 +54,8 @@ class ReportCardDocument
             'date' => ($period->report_date ?? now())->locale('id')->translatedFormat('d F Y'),
             'average' => $row['average'],
             'complete' => $row['complete'],
+            'scored_subjects' => $row['scored_subjects'],
+            'subject_count' => $row['subject_count'],
             'subjects' => collect($subjects)->map(fn ($subject) => [
                 'name' => $subject->subject->name,
                 'group' => $subject->report_group ?: 'Umum',

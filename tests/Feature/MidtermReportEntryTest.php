@@ -435,11 +435,15 @@ class MidtermReportEntryTest extends TestCase
             ->assertOk()->assertSee('Catatan wali kelas siswa')->assertSee('Pramuka')->assertDontSee($other->full_name);
         $publication = StudentReportPublication::query()->sole();
         $studentReport = route('student.reports.show', $publication);
+        $archive = route('reports.exam-report.archive', [$period, $class, $student]);
+        $this->get($archive)->assertOk()->assertSee('88,00')->assertSee('Riwayat nilai rapor');
+        $this->actingAs($teacher)->get($archive)->assertForbidden();
         $this->actingAs($otherUser)->get($studentReport)->assertNotFound();
         $this->actingAs($studentUser)->get($studentReport)->assertOk()->assertHeader('Cache-Control', 'no-store, private')
             ->assertSee('88,00')->assertSee('Catatan wali kelas siswa')->assertSee('Pramuka');
 
         $this->actingAs($teacher)->put($grade, ['action' => 'adjust', 'score' => 95, 'reason' => 'Revisi berikutnya'])->assertSessionHasNoErrors();
+        $this->actingAs($homeroom)->get($archive)->assertOk()->assertSee('88,00')->assertDontSee('95,00');
         $this->actingAs($studentUser)->get($studentReport)->assertOk()->assertSee('88,00')->assertDontSee('95,00');
         $this->actingAs($homeroom)->put($publish, ['visible' => 0])->assertSessionHasNoErrors();
         $this->actingAs($studentUser)->get($studentReport)->assertNotFound();

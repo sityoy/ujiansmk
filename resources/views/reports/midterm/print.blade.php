@@ -116,7 +116,7 @@
 
         <div class="summary" data-print-block>
             <div><small>Total Nilai</small><strong>{{ number_format($row['total'], 2, ',', '.') }}</strong></div>
-            <div><small>Rata-rata</small><strong>{{ number_format($row['average'], 2, ',', '.') }}</strong></div>
+            <div><small>Rata-rata</small><strong>{{ $row['average'] === null ? '—' : number_format($row['average'], 2, ',', '.') }}</strong></div>
             <div><small>Peringkat Kelas</small><strong>{{ $row['rank'] ?? '—' }}</strong></div>
         </div>
 

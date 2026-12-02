@@ -41,6 +41,12 @@ class ExamAttempt extends Model
         ];
     }
 
+    public function reportableScore(): ?string
+    {
+        return in_array($this->status, [AttemptStatus::Submitted, AttemptStatus::Terminated], true)
+            && $this->grading_status !== GradingStatus::Pending ? $this->score : null;
+    }
+
     public function assignment(): BelongsTo
     {
         return $this->belongsTo(ExamAssignment::class, 'exam_assignment_id');

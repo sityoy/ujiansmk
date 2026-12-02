@@ -49,7 +49,7 @@
         </table>
     </div>
     <p class="summary"><strong>Rata-rata nilai akhir {{ $report['average'] === null ? '—' : number_format((float) $report['average'], 2, ',', '.') }}</strong>
-        @if (!($report['complete'] ?? true) && $report['average'] !== null) · Sementara @endif
+        @if (!($report['complete'] ?? true) && $report['average'] !== null) · Sementara · {{ $report['scored_subjects'] ?? '—' }}/{{ $report['subject_count'] ?? count($report['subjects']) }} mapel @endif
     </p>
 
     @include('reports.report-card-complements', ['details' => $report])

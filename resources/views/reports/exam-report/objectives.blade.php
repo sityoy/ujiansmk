@@ -40,10 +40,16 @@
                     <summary class="cursor-pointer text-sm font-semibold text-cyan-300">Impor TP</summary>
                     <form method="post" action="{{ route('reports.exam-report.objective.update', $activeSubject) }}" enctype="multipart/form-data" class="mt-3 space-y-2">
                         @csrf @method('put')
-                        <p class="text-sm text-slate-400">Impor mengganti daftar TP mapel ini. Isi satu TP per baris pada template.</p>
+                        <p class="text-sm text-slate-400">Isi satu TP per baris pada template.</p>
                         <a class="inline-block text-sm font-semibold text-cyan-300" href="{{ route('reports.exam-report.objective.template', $activeSubject) }}">Unduh template Excel</a>
                         <label class="block text-sm text-slate-300">File TP
                             <input name="tp_file" type="file" accept=".xlsx,.csv" required class="mt-1 block w-full min-w-0 rounded-lg border border-white/10 p-2 text-xs">
+                        </label>
+                        <label class="block text-sm text-slate-300">Cara menyimpan
+                            <select name="import_mode" class="mt-1 block w-full rounded-lg border border-white/10 bg-slate-950 px-3 py-2">
+                                <option value="append" @selected(old('import_mode', 'append') === 'append')>Gabungkan dengan TP tersimpan</option>
+                                <option value="replace" @selected(old('import_mode') === 'replace')>Ganti daftar TP</option>
+                            </select>
                         </label>
                         <button class="rounded-lg bg-cyan-400 px-3 py-2 text-sm font-semibold text-slate-950">Impor daftar TP</button>
                     </form>

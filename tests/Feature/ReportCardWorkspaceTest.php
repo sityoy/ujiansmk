@@ -3,14 +3,20 @@
 namespace Tests\Feature;
 
 use App\Enums\AssessmentType;
+use App\Enums\GradingStatus;
 use App\Enums\Semester;
 use App\Enums\UserRole;
 use App\Models\AcademicYear;
 use App\Models\AssessmentPeriod;
 use App\Models\AssessmentSubject;
+use App\Models\Campus;
+use App\Models\ExamAssignment;
+use App\Models\ExamAttempt;
+use App\Models\ExamSession;
 use App\Models\Extracurricular;
 use App\Models\SchoolClass;
 use App\Models\SchoolProfile;
+use App\Models\Student;
 use App\Models\Subject;
 use App\Models\User;
 use App\Services\Students\StudentSpreadsheetService;
@@ -119,17 +125,20 @@ class ReportCardWorkspaceTest extends TestCase
         $this->get($tp)->assertOk()->assertSee('Impor TP')->assertSee('Tambah / edit TP')->assertDontSee('Mapel Guru Lain');
         $this->get($tp.'&component='.$otherComponent->id)->assertNotFound();
         $this->get($template)->assertDownload('template-tujuan-pembelajaran.xlsx');
+        $this->put(route('reports.exam-report.objective.update', $component), [
+            'learning_objective' => 'Merangkum materi sebelumnya.',
+        ])->assertSessionHasNoErrors();
 
         $path = app(StudentSpreadsheetService::class)->createWorkbook(['Tujuan Pembelajaran'], [
             ['Analisis data terstruktur.'], ['Menjelaskan hasil dengan jelas.'],
         ], 'TP');
         try {
             $file = new UploadedFile($path, 'tp.xlsx', test: true);
-            $this->put(route('reports.exam-report.objective.update', $component), ['tp_file' => $file])->assertSessionHasNoErrors();
+            $this->put(route('reports.exam-report.objective.update', $component), ['tp_file' => $file, 'import_mode' => 'append'])->assertSessionHasNoErrors();
         } finally {
             unlink($path);
         }
-        $this->get($tp)->assertOk()->assertSee('Analisis data terstruktur')->assertSee('Menjelaskan hasil dengan jelas');
+        $this->get($tp)->assertOk()->assertSee('Analisis data terstruktur')->assertSee('Menjelaskan hasil dengan jelas')->assertSee('Merangkum materi sebelumnya');
         $this->get(route('reports.exam-report.show', [$period, $class, 'section' => 'status']))
             ->assertOk()->assertSee('Belum lengkap')->assertDontSee('Mapel Guru Lain');
 
@@ -137,6 +146,135 @@ class ReportCardWorkspaceTest extends TestCase
         $this->get($template)->assertForbidden();
         $this->get(route('reports.exam-report.complements', [$period, $class]))->assertOk()->assertSee($student->full_name)
             ->assertDontSee($nonParticipant->full_name)->assertDontSee('Publikasi rapor siswa');
+    }
+
+    public function test_average_is_rebuilt_only_from_final_grades_and_uses_the_latest_correction(): void
+    {
+        $this->withoutVite();
+        [$year, $period, $class, $student, $component, $teacher, $wali] = $this->context();
+        $writing = Subject::create(['code' => 'BIN', 'name' => 'Bahasa Indonesia']);
+        $second = $this->makeComponent($period, $class, $writing, $teacher);
+        $this->attempt($component, $student, 90, GradingStatus::Automatic);
+        $pending = $this->attempt($second, $student, 20, GradingStatus::Pending);
+        $firstEssay = $second->questions()->create(['question_text' => 'Esai pertama', 'question_type' => 'essay', 'points' => 35, 'position' => 1]);
+        $secondEssay = $second->questions()->create(['question_text' => 'Esai kedua', 'question_type' => 'essay', 'points' => 45, 'position' => 2]);
+        $url = route('reports.exam-report.show', [$period, $class]);
+        $print = route('reports.exam-report.print', [$period, $class, $student]);
+
+        $this->actingAs($wali)->get($url)->assertOk()->assertSee('Sementara · 1/2 mapel')->assertSee('90,00');
+        $this->get($print)->assertOk()->assertSee('Sementara · 1/2 mapel');
+        $this->actingAs($teacher)->putJson(route('grading.update', $pending), ['scores' => [$firstEssay->id => 30]])
+            ->assertOk()->assertJsonPath('score', null);
+        $this->assertSame(GradingStatus::Pending, $pending->fresh()->grading_status);
+        $this->get($url)->assertOk()->assertSee('Sementara · 1/2 mapel')->assertDontSee('20,00');
+
+        $this->put(route('grading.update', $pending), ['scores' => [$secondEssay->id => 40]])->assertSessionHasNoErrors();
+        $this->assertSame(GradingStatus::Graded, $pending->fresh()->grading_status);
+        $this->actingAs($wali)->get($url)->assertOk()->assertSee('80,00')->assertDontSee('Sementara');
+        $this->get($print)->assertOk()->assertSee('70,00')->assertSee('80,00')->assertDontSee('Sementara');
+    }
+
+    public function test_grade_workbook_previews_and_commits_changes_with_audit_and_exact_class_scope(): void
+    {
+        $this->withoutVite();
+        [$year, $period, $class, $student, $component, $teacher, $wali] = $this->context();
+        $other = $class->students()->create(['student_number' => '0042', 'full_name' => 'Siswa Kedua', 'is_active' => true]);
+        $attempt = $this->attempt($component, $student, 75, GradingStatus::Automatic);
+        $template = route('reports.exam-report.grade-import.template', $component);
+        $save = route('reports.exam-report.grade-import.store', $component);
+
+        $this->actingAs($wali)->get($template)->assertForbidden();
+        $this->actingAs($teacher)->get($template)->assertDownload('template-nilai-rapor.xlsx');
+        $this->put(route('reports.exam-report.grade.update', [$component, $student]), [
+            'action' => 'adjust', 'score' => 83, 'reason' => 'Pembetulan', 'description' => 'Deskripsi yang sudah ada',
+        ])->assertSessionHasNoErrors();
+
+        $this->uploadReportGrades($component, [['0037', 'Siswa pertama', '91,25'], ['0042', '', '0']])
+            ->assertOk()->assertSee('83,00')->assertSee('91,25')->assertSee('Siswa Kedua');
+        $this->assertDatabaseCount('exam_report_grades', 1);
+        $previewKey = 'report_grade_import.'.$component->id;
+        $preview = json_decode(json_encode(session($previewKey), JSON_THROW_ON_ERROR), true, flags: JSON_THROW_ON_ERROR);
+        $this->withSession([$previewKey => $preview])->post($save, ['token' => $preview['token'], 'reason' => 'Hasil verifikasi kelas'])
+            ->assertRedirect(route('reports.exam-report.show', [$period, $class, 'section' => 'saved', 'component' => $component->id]));
+        $this->assertDatabaseHas('exam_report_grades', [
+            'student_id' => $student->id, 'score' => 91.25, 'description' => 'Deskripsi yang sudah ada',
+        ]);
+        $this->assertDatabaseHas('exam_report_grades', ['student_id' => $other->id, 'score' => 0]);
+        $this->assertDatabaseCount('exam_report_grade_changes', 3);
+        $this->assertSame('75.00', $attempt->fresh()->score);
+
+        $this->uploadReportGrades($component, [['0037', '', '94'], ['0042', '', '60']])->assertOk();
+        $staleToken = session('report_grade_import.'.$component->id.'.token');
+        $this->put(route('reports.exam-report.grade.update', [$component, $other]), [
+            'action' => 'adjust', 'score' => 61, 'reason' => 'Perubahan setelah pratinjau',
+        ])->assertSessionHasNoErrors();
+        $this->post($save, ['token' => $staleToken, 'reason' => 'Pratinjau sudah tidak sama'])->assertSessionHasErrors('file');
+        $this->assertDatabaseHas('exam_report_grades', ['student_id' => $student->id, 'score' => 91.25]);
+        $this->assertDatabaseHas('exam_report_grades', ['student_id' => $other->id, 'score' => 61]);
+
+        $this->uploadReportGrades($component, [['37', '', '88']])->assertSessionHasErrors('file');
+        $this->uploadReportGrades($component, [['0037', '', '80'], ['0037', '', '82']])->assertSessionHasErrors('file');
+    }
+
+    public function test_reference_style_views_show_descriptions_statistics_progress_and_scoped_mapping(): void
+    {
+        $this->withoutVite();
+        [$year, $period, $class, $student, $component, $teacher, $wali] = $this->context();
+        $even = $this->period($year, Semester::Even);
+        $otherTeacher = User::factory()->create(['role' => UserRole::Teacher]);
+        $otherComponent = $this->makeComponent($even, $class, $component->subject, $otherTeacher);
+        $this->actingAs($teacher)->put(route('reports.exam-report.grade.update', [$component, $student]), [
+            'action' => 'adjust', 'score' => 88, 'reason' => 'Uji nilai', 'description' => 'Menyajikan laporan secara jelas',
+        ])->assertSessionHasNoErrors();
+        $this->actingAs($otherTeacher)->put(route('reports.exam-report.grade.update', [$otherComponent, $student]), [
+            'action' => 'adjust', 'score' => 94, 'reason' => 'Uji nilai semester genap',
+        ])->assertSessionHasNoErrors();
+
+        $show = fn ($section, array $extra = []) => route('reports.exam-report.show', [$period, $class, 'section' => $section, ...$extra]);
+        $this->actingAs($teacher)->get($show('descriptions'))->assertOk()->assertSee('Menyajikan laporan secara jelas');
+        $this->get($show('statistics'))->assertOk()->assertSee('88,00');
+        $url = $show('progress', ['student_id' => $student->id]);
+        $this->get($url)->assertOk()->assertSee('88,00')->assertDontSee('94,00');
+        $this->actingAs($wali)->get($url)->assertOk()->assertSee('88,00')->assertSee('94,00');
+
+        $mapping = route('reports.exam-report.mapping.update', [$period, $class]);
+        $this->put($mapping, ['groups' => [$component->id => 'Kejuruan']])->assertForbidden();
+        $admin = User::factory()->create(['role' => UserRole::SuperAdmin]);
+        $this->actingAs($admin)->get($show('mapping'))->assertOk()->assertSee('Simpan pemetaan');
+        $this->put($mapping, ['groups' => [$component->id => 'Kelompok Kejuruan', $otherComponent->id => 'Kelas lain']])->assertNotFound();
+        $this->put($mapping, ['groups' => [$component->id => 'Kelompok Kejuruan']])->assertSessionHasNoErrors();
+        $this->get(route('reports.exam-report.print', [$period, $class, $student]))->assertOk()->assertSee('Kelompok Kejuruan');
+    }
+
+    private function attempt(AssessmentSubject $component, Student $student, float $score, GradingStatus $grading): ExamAttempt
+    {
+        $campus = Campus::create([
+            'name' => 'Sekolah Uji', 'latitude' => -6.2, 'longitude' => 106.81, 'radius_meters' => 100,
+            'max_accuracy_meters' => 50, 'is_active' => true,
+        ]);
+        $session = ExamSession::create([
+            'assessment_subject_id' => $component->id, 'campus_id' => $campus->id, 'kind' => 'regular',
+            'status' => 'closed', 'starts_at' => '2026-12-01 08:00:00', 'ends_at' => '2026-12-01 09:00:00', 'duration_minutes' => 60,
+        ]);
+        $assignment = ExamAssignment::create([
+            'assessment_subject_id' => $component->id, 'student_id' => $student->id, 'exam_session_id' => $session->id,
+            'status' => 'completed', 'assigned_at' => $session->starts_at,
+        ]);
+
+        return ExamAttempt::create([
+            'exam_assignment_id' => $assignment->id, 'status' => 'submitted', 'score' => $score, 'grading_status' => $grading,
+            'started_at' => $session->starts_at, 'submitted_at' => $session->ends_at, 'device_session_hash' => str_repeat('0', 64),
+        ]);
+    }
+
+    private function uploadReportGrades(AssessmentSubject $component, array $rows): TestResponse
+    {
+        $path = app(StudentSpreadsheetService::class)->createWorkbook(['NIS', 'Nama Siswa', 'Nilai Akhir Rapor'], $rows, 'Nilai Rapor');
+        try {
+            return $this->post(route('reports.exam-report.grade-import.preview', $component), ['file' => new UploadedFile($path, 'nilai.xlsx', test: true)]);
+        } finally {
+            unlink($path);
+        }
     }
 
     private function context(): array
