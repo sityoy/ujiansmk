@@ -67,15 +67,15 @@
     </section>
     <div class="mt-5 rounded-2xl border border-white/10">
         <div class="overflow-x-auto exam-data-scroll" tabindex="0" role="region" aria-label="Daftar nilai rapor">
-            <table class="data-grid min-w-full text-left text-sm">
+            <table class="data-grid exam-report-table min-w-full text-left text-sm">
                 <thead class="bg-slate-950/60 text-slate-300">
                     <tr>
                         <th class="px-4 py-3" scope="col">Peserta didik</th>
                         @if ($activeSubject)
-                            <th class="px-4 py-3" scope="col">Hasil ujian</th><th class="px-4 py-3" scope="col">Nilai akhir rapor</th>
+                            <th class="score-heading px-4 py-3" scope="col">Hasil ujian</th><th class="score-heading px-4 py-3" scope="col">Nilai akhir rapor</th>
                             <th class="px-4 py-3" scope="col">Keterangan</th><th class="px-4 py-3" scope="col">Riwayat dan tindakan</th>
                         @else
-                            <th class="px-4 py-3" scope="col">Rata-rata ujian</th><th class="px-4 py-3" scope="col">Rata-rata rapor</th>
+                            <th class="score-heading px-4 py-3" scope="col">Rata-rata ujian</th><th class="score-heading px-4 py-3" scope="col">Rata-rata rapor</th>
                         @endif
                         @if ($canPrint)<th class="px-4 py-3" scope="col">Cetak</th>@endif
                     </tr>

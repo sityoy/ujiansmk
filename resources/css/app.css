@@ -953,3 +953,8 @@ html[data-theme='light'] .data-grid > thead > tr > th { color: #1e293b; }
         overflow-wrap: anywhere;
     }
 }
+
+.exam-report-table .score-heading {
+    min-width: 7.5rem;
+    overflow-wrap: normal;
+}
