@@ -32,6 +32,7 @@ class SchedulingManagementTest extends TestCase
         $admin = User::factory()->create(['role' => UserRole::SuperAdmin]);
 
         [$component, $regular, $makeup] = $this->makeSchedule();
+        $this->travelTo($regular->starts_at->copy()->subDay());
 
         Student::create([
             'school_class_id' => $component->school_class_id,
@@ -64,6 +65,41 @@ class SchedulingManagementTest extends TestCase
 
         $this->assertDatabaseCount('exam_assignments', 2);
         $this->assertSame($makeup->id, $assignment->refresh()->exam_session_id);
+    }
+
+    public function test_shared_schedule_filters_and_makeup_status_use_the_session_window(): void
+    {
+        $this->withoutVite();
+        [$component, $regular, $makeup] = $this->makeSchedule();
+        $this->travelTo($regular->ends_at->copy()->addMinute());
+        $student = Student::create([
+            'school_class_id' => $component->school_class_id,
+            'student_number' => 'SUS-001', 'full_name' => 'Siswa Susulan',
+            'is_active' => true,
+        ]);
+        $assignment = ExamAssignment::create([
+            'student_id' => $student->id, 'assessment_subject_id' => $component->id,
+            'exam_session_id' => $regular->id, 'status' => AssignmentStatus::Scheduled, 'assigned_at' => now(),
+        ]);
+        $admin = User::factory()->create(['role' => UserRole::SuperAdmin]);
+        $this->actingAs($admin)->get(route('operations.sessions.show', [$regular, 'status' => 'makeup_required']))
+            ->assertOk()->assertSee('Siswa Susulan')->assertSee('Wajib Mengikuti Ujian Susulan');
+
+        $filters = [
+            'academic_year_id' => $component->assessmentPeriod->academic_year_id, 'session_period_id' => $component->assessment_period_id,
+            'session_subject_id' => $component->subject_id, 'session_class_id' => $component->school_class_id,
+            'year' => 2026, 'month' => 9, 'weekday' => 6, 'session_id' => $makeup->id, 'session_kind' => 'makeup',
+        ];
+        $this->get(route('scheduling.index', $filters))->assertOk()
+            ->assertViewHas('matchingSessions', fn ($matches) => $matches->has($makeup->id) && ! $matches->has($regular->id));
+        $this->get(route('operations.index', $filters))->assertOk()
+            ->assertViewHas('sessions', fn ($sessions) => $sessions->total() === 1 && $sessions->first()->is($makeup));
+
+        $this->travelTo($makeup->ends_at);
+        $this->post(route('scheduling.makeup.move'), [
+            'assignment_id' => $assignment->id, 'makeup_session_id' => $makeup->id,
+        ])->assertSessionHasErrors('exam_session');
+        $this->assertSame($regular->id, $assignment->fresh()->exam_session_id);
     }
 
     public function test_committee_can_open_scheduling_but_teacher_cannot(): void

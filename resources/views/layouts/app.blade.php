@@ -122,6 +122,7 @@
                                 @if (in_array($currentRole, ['super_admin', 'committee', 'teacher'], true))
                                     <a href="{{ route('reports.exam-results.index') }}" class="block rounded-lg px-3 py-2.5 {{ request()->routeIs('reports.exam-results.*') ? 'bg-cyan-400 text-slate-950 font-semibold' : 'text-slate-400 hover:bg-white/5 hover:text-white' }}">Hasil ujian</a>
                                 @endif
+                                <a href="{{ route('reports.exam-report.index') }}" class="block rounded-lg px-3 py-2.5 {{ request()->routeIs('reports.exam-report.*') ? 'bg-cyan-400 text-slate-950 font-semibold' : 'text-slate-400 hover:bg-white/5 hover:text-white' }}">Nilai Rapor ASAS</a>
                                 <a href="{{ route('reports.midterm.index') }}" class="block rounded-lg px-3 py-2.5 {{ request()->routeIs('reports.midterm.*') ? 'bg-cyan-400 text-slate-950 font-semibold' : 'text-slate-400 hover:bg-white/5 hover:text-white' }}">Rapor ATS</a>
                             </div>
                         </details>

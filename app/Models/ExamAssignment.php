@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Enums\AssignmentStatus;
 use App\Enums\SessionStatus;
+use App\Support\ExamParticipantStatus;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -21,6 +22,19 @@ class ExamAssignment extends Model
             'assigned_at' => 'datetime',
             'security_reset_count' => 'integer',
         ];
+    }
+
+    public function monitorStatus(): string
+    {
+        if (array_key_exists('session_kind', $this->getAttributes())) {
+            return ExamParticipantStatus::key($this->status, $this->attempt_status, (bool) $this->security_locked_at,
+                $this->session_kind, $this->session_status, $this->session_starts_at, $this->session_ends_at);
+        }
+
+        $session = $this->examSession;
+
+        return ExamParticipantStatus::key($this->status, $this->attempt?->status, (bool) $this->attempt?->security_locked_at,
+            $session->kind, $session->status, $session->starts_at, $session->ends_at);
     }
 
     public function assessmentSubject(): BelongsTo

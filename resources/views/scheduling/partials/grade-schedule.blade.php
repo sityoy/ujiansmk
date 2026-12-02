@@ -3,6 +3,9 @@
     $allSessions = $members->flatMap(fn ($member) => $member->examSessions)->sortBy('starts_at');
     $schedules = $allSessions->groupBy(fn ($session) => $session->schedule_group_id ?? 'class-'.$session->id);
     $sourceSchedules = $schedules->filter(fn ($sessions) => $sessions->first()->kind->value === 'regular');
+    if ($matchingSessions !== null) {
+        $schedules = $schedules->filter(fn ($sessions) => $sessions->contains(fn ($session) => $matchingSessions->has($session->id)));
+    }
 @endphp
 <details class="rounded-3xl border border-white/10 bg-white/[0.035]">
     <summary class="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3 p-5">
@@ -76,7 +79,7 @@
                 </div>
                 <details class="mt-4 rounded-xl border border-white/10 p-3">
                     <summary class="cursor-pointer text-sm text-cyan-300">Edit tanggal dan waktu jadwal</summary>
-                    <p class="mt-2 text-xs text-slate-400">Perubahan berlaku untuk seluruh rombel yang tercantum pada jadwal ini. Tanggal, lokasi, dan durasi dikunci setelah peserta mulai ujian.</p>
+                    <p class="mt-2 text-xs text-slate-400">Perubahan berlaku untuk seluruh rombel dalam jadwal bersama ini. Tanggal, lokasi, dan durasi dikunci setelah peserta mulai ujian.</p>
                     <form method="POST" action="{{ route('scheduling.sessions.update', $session) }}" class="mt-4 space-y-4">
                         @csrf @method('PATCH')
                         @include('scheduling.partials.session-fields')

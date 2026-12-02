@@ -14,6 +14,7 @@ use App\Http\Controllers\ParticipantCardController;
 use App\Http\Controllers\ParticipantMonitorLinkController;
 use App\Http\Controllers\Reports\MidtermReportController;
 use App\Http\Controllers\Reports\ExamResultController;
+use App\Http\Controllers\Reports\ExamReportController;
 use App\Http\Controllers\Reports\MidtermReportEntryController;
 use App\Http\Controllers\ScheduleRecapController;
 use App\Http\Controllers\SchedulingController;
@@ -309,6 +310,20 @@ Route::middleware(['auth', 'active'])->group(function (): void {
         ->group(function (): void {
             Route::get('/', [ExamResultController::class, 'index'])->name('index');
             Route::get('/{assessmentPeriod}/{schoolClass}/print', [ExamResultController::class, 'print'])->name('print');
+        });
+
+    Route::prefix('reports/nilai-rapor')
+        ->middleware('role:super_admin,committee,principal,teacher')
+        ->name('reports.exam-report.')
+        ->group(function (): void {
+            Route::get('/', [ExamReportController::class, 'index'])->name('index');
+            Route::put('/akses', [ExamReportController::class, 'updateControls'])->name('controls.update');
+            Route::put('/mapel/{assessmentSubject}/kelompok', [ExamReportController::class, 'updateGroup'])->name('group.update');
+            Route::put('/mapel/{assessmentSubject}/tp', [ExamReportController::class, 'updateObjective'])->name('objective.update');
+            Route::put('/mapel/{assessmentSubject}/siswa/{student}', [ExamReportController::class, 'updateGrade'])->name('grade.update');
+            Route::get('/mapel/{assessmentSubject}/siswa/{student}/riwayat', [ExamReportController::class, 'history'])->name('grade.history');
+            Route::get('/{assessmentPeriod}/{schoolClass}/cetak/{student?}', [ExamReportController::class, 'print'])->name('print');
+            Route::get('/{assessmentPeriod}/{schoolClass}', [ExamReportController::class, 'show'])->name('show');
         });
 
     Route::prefix('reports/midterm')

@@ -64,6 +64,9 @@
             @endif
         </div>
         <form method="GET" action="{{ route('scheduling.recap') }}" class="filters">
+            @foreach (Illuminate\Support\Arr::only($filters, ['academic_year_id', 'session_subject_id', 'session_id', 'month', 'year']) as $key => $value)
+                <input type="hidden" name="{{ $key }}" value="{{ $value }}">
+            @endforeach
             <label>Periode
                 <select name="session_period_id">
                     <option value="">Semua periode</option>

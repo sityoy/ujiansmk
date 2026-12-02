@@ -1,6 +1,6 @@
 @php
-    $historyFilters = request()->only('academic_year_id', 'date', 'weekday', 'status', 'session_search', 'activity_q',
-        'activity_date', 'activity_grade_level', 'activity_class_id', 'activity_subject_id', 'activity_refresh', 'attempts_page', 'attempts_per_page');
+    $historyFilters = request()->only([...array_keys(\App\Support\ExamSessionFilters::rules()), 'activity_q',
+        'activity_date', 'activity_grade_level', 'activity_class_id', 'activity_subject_id', 'activity_refresh', 'attempts_page', 'attempts_per_page']);
     $canResetParticipant = in_array(auth()->user()->role->value, ['super_admin', 'committee', 'principal'], true);
     $resetLimit = app(\App\Services\Exams\ExamResetAllowance::class)->limit();
     $hasHistory = \Illuminate\Support\Facades\Route::has('operations.activity.history');
@@ -8,7 +8,7 @@
 <div class="p-5">
     @include('operations.class-recap', ['recapDescription' => 'Menghitung peserta per sesi sesuai filter. Siswa yang mengikuti beberapa sesi dihitung pada tiap sesi.'])
 </div>
-<div class="overflow-x-auto" data-activity-scroll>
+<div class="exam-data-scroll overflow-x-auto" data-activity-scroll tabindex="0" role="region" aria-label="Aktivitas peserta">
     <table class="data-grid min-w-full text-left text-sm">
         <thead class="bg-slate-950/60 text-xs uppercase tracking-wider text-slate-500">
             <tr>
@@ -21,8 +21,7 @@
         <tbody class="divide-y divide-white/5">
             @forelse ($activity as $participant)
                 @php
-                    $status = $participant->attempt_status?->value ?? $participant->status->value;
-                    if ($status === 'in_progress' && $participant->security_locked_at) $status = 'locked';
+                    $status = $participant->monitorStatus();
                 @endphp
                 <tr>
                     <td class="px-5 py-4 font-medium text-white">{{ $participant->participant_name }}</td>

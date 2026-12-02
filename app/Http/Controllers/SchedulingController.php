@@ -23,6 +23,7 @@ use App\Services\Exams\CoreQuestionBank;
 use App\Services\Exams\ExamAssignmentService;
 use App\Services\Exams\ExamAttemptResetService;
 use App\Services\Exams\ExamSessionService;
+use App\Support\ExamSessionFilters;
 use App\Support\TablePagination;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
@@ -42,9 +43,10 @@ class SchedulingController extends Controller
 
     public function index(Request $request): View
     {
-        $sessionPeriodId = $request->integer('session_period_id') ?: null;
-        $sessionClassId = $request->integer('session_class_id') ?: null;
-        $sessionSearch = trim((string) $request->query('session_search'));
+        $filters = $request->validate(ExamSessionFilters::rules());
+        $sessionClassId = (int) ($filters['session_class_id'] ?? 0);
+        $hasWindowFilter = array_filter($request->only(['session_id', 'date', 'weekday', 'month', 'year', 'session_kind', 'status'])) !== [];
+        $matchingSessions = $hasWindowFilter ? ExamSessionFilters::sessions(ExamSession::query(), $filters)->pluck('id')->flip() : null;
 
         $catalog = AssessmentSubject::query()
             ->with([
@@ -66,18 +68,15 @@ class SchedulingController extends Controller
                     ->orderBy('starts_at'),
             ])
             ->withCount(['assignments', 'questions'])
-            ->when($sessionPeriodId, fn ($query) => $query->where('assessment_period_id', $sessionPeriodId))
-            ->when($sessionSearch, fn ($query) => $query->whereHas(
-                'subject',
-                fn ($query) => $query->where('name', 'like', '%'.$sessionSearch.'%')
-                    ->orWhere('code', 'like', '%'.$sessionSearch.'%'),
-            ))
+            ->tap(fn (Builder $query) => ExamSessionFilters::subjects($query, array_diff_key($filters, ['session_class_id' => true])))
             ->latest()
             ->get()
             ->groupBy(fn (AssessmentSubject $component): string => implode('|', [
                 $component->assessment_period_id, $component->subject_id, $component->schoolClass->grade_level,
             ]))
             ->filter(fn ($group): bool => ! $sessionClassId || $group->contains('school_class_id', $sessionClassId))
+            ->filter(fn ($group): bool => $matchingSessions === null || $group->flatMap->examSessions
+                ->contains(fn (ExamSession $session) => $matchingSessions->has($session->id)))
             ->map(function ($group): AssessmentSubject {
                 $representative = clone $group->first();
                 $representative->setRelation('scheduledClasses', $group->sortBy('schoolClass.name', SORT_NATURAL)->values());
@@ -110,6 +109,7 @@ class SchedulingController extends Controller
             'makeupSessions' => ExamSession::query()
                 ->with(['assessmentSubject.subject', 'assessmentSubject.schoolClass'])
                 ->where('kind', SessionKind::Makeup)
+                ->where('ends_at', '>', now())
                 ->whereIn('status', [SessionStatus::Draft, SessionStatus::Published, SessionStatus::Active])
                 ->orderBy('starts_at')
                 ->get(),
@@ -117,9 +117,9 @@ class SchedulingController extends Controller
             'semesters' => Semester::cases(),
             'periodStatuses' => PeriodStatus::cases(),
             'sessionStatuses' => SessionStatus::cases(),
-            'sessionPeriodId' => $sessionPeriodId,
-            'sessionClassId' => $sessionClassId,
-            'sessionSearch' => $sessionSearch,
+            'sessionFilters' => $filters,
+            'sessionFilterOptions' => ExamSessionFilters::options($filters, ExamSession::query()),
+            'matchingSessions' => $matchingSessions,
         ]);
     }
 

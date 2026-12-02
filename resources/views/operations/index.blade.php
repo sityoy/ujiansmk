@@ -13,7 +13,7 @@
         $refreshSeconds = (int) ($filters['activity_refresh'] ?? 30);
         $sessionPageOptions = request()->only('sessions_per_page', 'attempts_per_page', 'trials_per_page');
         $activityContext = request()->only('sessions_page', 'trials_page') + $sessionPageOptions;
-        $weekdayLinks = Illuminate\Support\Arr::only($filters, ['academic_year_id', 'status', 'session_search', 'activity_refresh']) + $sessionPageOptions;
+        $weekdayLinks = Illuminate\Support\Arr::except($filters, ['date', 'weekday', 'session_id']) + $sessionPageOptions;
         $classLinks = Illuminate\Support\Arr::except($filters, ['activity_class_id', 'activity_grade_level', 'activity_subject_id']) + $activityContext;
         $refreshUrl = route('operations.activity', $filters + $activityContext + ['attempts_page' => $activity->currentPage()]);
         $activityClassLabel = $selectedClassId
@@ -34,28 +34,7 @@
         </div>
     @endif
 
-    <form method="GET" class="mb-6 grid gap-3 rounded-2xl border border-white/10 bg-white/[0.035] p-4 md:grid-cols-4">
-        @if ($refreshSeconds === 60)<input type="hidden" name="activity_refresh" value="60">@endif
-        @if (isset($filters['session_search']))<input type="hidden" name="session_search" value="{{ $filters['session_search'] }}">@endif
-        @if ($selectedWeekday)<input type="hidden" name="weekday" value="{{ $selectedWeekday }}">@endif
-        <label class="text-xs text-slate-400">Tahun ajaran
-            <select name="academic_year_id" class="mt-2 w-full rounded-lg border border-white/10 bg-slate-950 px-3 py-2.5 text-sm">
-                <option value="">Semua tahun ajaran</option>
-                @foreach ($academicYears as $year)<option value="{{ $year->id }}" @selected(($filters['academic_year_id'] ?? '') == $year->id)>{{ $year->name }}</option>@endforeach
-            </select>
-        </label>
-        <label class="text-xs text-slate-400">Tanggal sesi
-            <input type="date" name="date" value="{{ $filters['date'] ?? '' }}" class="mt-2 w-full rounded-lg border border-white/10 bg-slate-950 px-3 py-2.5 text-sm">
-        </label>
-        <label class="text-xs text-slate-400">Status sesi
-            <select name="status" class="mt-2 w-full rounded-lg border border-white/10 bg-slate-950 px-3 py-2.5 text-sm">
-                <option value="">Semua status</option>
-                @foreach ($sessionStatuses as $value => $label)<option value="{{ $value }}" @selected(($filters['status'] ?? '') === $value)>{{ $label }}</option>@endforeach
-            </select>
-        </label>
-        <div class="flex items-end gap-3"><button class="rounded-lg bg-cyan-400 px-4 py-2.5 text-sm font-semibold text-slate-950">Terapkan</button><a href="{{ route('operations.index') }}" class="py-2.5 text-sm text-slate-400">Reset</a></div>
-        <p class="text-xs text-slate-500 md:col-span-4">Filter sesi juga berlaku pada ringkasan dan Aktivitas Pengerjaan Terbaru.</p>
-    </form>
+
 
     @if (in_array(auth()->user()->role->value, ['super_admin', 'committee', 'principal'], true))
         <form method="GET" action="{{ route('exam-flyers.core') }}" target="_blank" class="mb-6 grid gap-3 rounded-2xl border border-emerald-400/20 bg-emerald-400/[0.04] p-4 sm:grid-cols-[1fr_auto]">
@@ -87,16 +66,13 @@
             <h2 class="mt-2 text-xl font-semibold text-white">Kontrol status sesi ujian</h2>
             <p class="mt-2 text-sm text-slate-500">Penutupan mengumpulkan jawaban dan menandai peserta yang belum mulai sebagai tidak hadir ujian jika waktu mulai sudah tercapai. Sesi tidak dapat dibuka ulang.</p>
         </div>
-        <form method="GET" action="{{ route('operations.index') }}#sesi-ujian" class="mb-5 flex flex-wrap items-end gap-2">
-            @include('pagination.query-inputs', ['values' => Illuminate\Support\Arr::except($filters, ['session_search', 'activity_date', 'activity_grade_level', 'activity_class_id', 'activity_subject_id', 'activity_q']) + $sessionPageOptions, 'prefix' => null])
-            <label class="w-full text-xs text-slate-400 sm:w-56">Cari mata pelajaran
-                <input type="search" name="session_search" value="{{ $filters['session_search'] ?? '' }}" maxlength="255"
-                    placeholder="Nama atau kode mapel" class="mt-1 w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-sm text-slate-200">
-            </label>
-            <button class="rounded-xl bg-cyan-400 px-3 py-2 text-sm font-semibold text-slate-950">Cari Mapel</button>
-            @if (isset($filters['session_search']))
-                <a href="{{ route('operations.index', Illuminate\Support\Arr::except($filters, ['session_search']) + $sessionPageOptions) }}#sesi-ujian" class="px-3 py-2 text-sm text-slate-400">Hapus pencarian mapel</a>
-            @endif
+        <form method="GET" action="{{ route('operations.index') }}#sesi-ujian" class="mb-5 rounded-xl border border-white/10 p-4">
+            @include('pagination.query-inputs', ['values' => Illuminate\Support\Arr::except($filters, array_keys(\App\Support\ExamSessionFilters::rules())) + $sessionPageOptions, 'prefix' => null])
+            <x-exam-session-filters :options="$sessionFilterOptions" :filters="$filters" :statuses="$sessionStatuses" />
+            <div class="mt-3 flex flex-wrap gap-2">
+                <button class="rounded-xl bg-cyan-400 px-4 py-2.5 text-sm font-semibold text-slate-950">Tampilkan</button>
+                <a href="{{ route('operations.index') }}#sesi-ujian" class="rounded-xl border border-white/10 px-4 py-2.5 text-sm text-slate-300">Reset</a>
+            </div>
         </form>
         <nav aria-label="Pilih hari sesi" class="mb-5 flex flex-wrap gap-2">
             @foreach ([0 => 'Semua Hari'] + $weekdays as $day => $label)
