@@ -17,6 +17,7 @@ use App\Http\Controllers\Reports\ExamResultController;
 use App\Http\Controllers\Reports\MidtermReportEntryController;
 use App\Http\Controllers\ScheduleRecapController;
 use App\Http\Controllers\SchedulingController;
+use App\Http\Controllers\Settings\ExamSecuritySettingsController;
 use App\Http\Controllers\Settings\SchoolProfileController;
 use App\Http\Controllers\StudentAttendanceController;
 use App\Http\Controllers\StudentExamController;
@@ -350,6 +351,10 @@ Route::middleware(['auth', 'active'])->group(function (): void {
         ->name('operations.')
         ->group(function (): void {
             Route::get('/', [ExamOperationsController::class, 'index'])->name('index');
+            Route::middleware('role:super_admin,committee,principal')->group(function (): void {
+                Route::get('/pengaturan-pelanggaran', [ExamSecuritySettingsController::class, 'edit'])->name('security-settings.edit');
+                Route::put('/pengaturan-pelanggaran', [ExamSecuritySettingsController::class, 'update'])->name('security-settings.update');
+            });
             Route::post('/participant-monitor-links', [ParticipantMonitorLinkController::class, 'store'])
                 ->middleware('role:super_admin,committee,principal')->name('participant-monitor-links.store');
             Route::get('/activity', [ExamOperationsController::class, 'activity'])

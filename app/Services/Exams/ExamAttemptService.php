@@ -110,6 +110,7 @@ class ExamAttemptService
             'daily_checkin_id' => $checkin->id,
             'status' => AttemptStatus::InProgress,
             'security_enabled' => true,
+            'violation_limit' => app(ExamSecuritySettings::class)->limit(),
             'started_at' => now(),
             'last_seen_at' => now(),
             'device_session_hash' => $deviceSessionHash,

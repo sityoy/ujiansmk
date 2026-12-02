@@ -80,11 +80,11 @@
                     @endforeach
                 </select>
             </label>
-            <label>Hari
-                <select name="session_weekday">
-                    <option value="">Semua hari</option>
-                    @foreach ($weekdays as $value => $label)
-                        <option value="{{ $value }}" @selected($weekday === $value)>{{ $label }}</option>
+            <label>Hari dan tanggal ujian
+                <select name="session_date">
+                    <option value="">Semua tanggal jadwal</option>
+                    @foreach ($dates as $value => $label)
+                        <option value="{{ $value }}" @selected($date === $value)>{{ $label }}</option>
                     @endforeach
                 </select>
             </label>

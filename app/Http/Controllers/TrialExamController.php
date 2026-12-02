@@ -12,6 +12,7 @@ use App\Models\TrialExam;
 use App\Models\TrialLocation;
 use App\Models\TrialQuestionBank;
 use App\Models\User;
+use App\Services\Exams\ExamResetAllowance;
 use App\Services\Exams\TrialExamAttemptService;
 use App\Services\Exams\TrialExamSecurityService;
 use App\Support\TablePagination;
@@ -91,6 +92,7 @@ class TrialExamController extends Controller
                 ->groupBy('questionBank.grade_level'),
             'canPrintScores' => $this->canPrintScores($request->user()),
             'canRestart' => $this->canRestart($request->user()),
+            'resetLimit' => app(ExamResetAllowance::class)->limit(),
             'canGrade' => $this->canGrade($request->user()),
         ]);
     }
@@ -160,8 +162,9 @@ class TrialExamController extends Controller
 
         $canRestart = $this->canRestart($request->user());
         $canGrade = $this->canGrade($request->user());
+        $resetLimit = app(ExamResetAllowance::class)->limit();
         $participants = $visibleRows
-            ->mapWithKeys(function (array $row) use ($canRestart, $canGrade, $trialExam): array {
+            ->mapWithKeys(function (array $row) use ($canRestart, $canGrade, $trialExam, $resetLimit): array {
                 $attempt = $row['attempt'];
 
                 return [(string) $row['student']->id => [
@@ -169,9 +172,10 @@ class TrialExamController extends Controller
                     'started_at' => $attempt?->started_at?->format('d/m/Y H:i:s'),
                     'submitted_at' => $attempt?->submitted_at?->format('d/m/Y H:i:s'),
                     'violations' => $attempt?->violation_count,
+                    'violation_limit' => $attempt?->violation_limit,
                     'reset_used' => (int) ($attempt?->security_reset_count ?? 0),
                     'incidents' => $attempt?->security_incidents_count,
-                    ...($canRestart ? ['restart_url' => $attempt ? route('tryouts.attempts.restart', [$trialExam, $attempt]) : null] : []),
+                    ...($canRestart ? ['restart_url' => $attempt && $attempt->security_reset_count < $resetLimit ? route('tryouts.attempts.restart', [$trialExam, $attempt]) : null] : []),
                     ...($canGrade ? ['grade_url' => $this->hasWrittenAnswersToGrade($attempt) ? route('tryouts.attempts.grade.edit', [$trialExam, $attempt]) : null] : []),
                 ]];
             });
@@ -179,6 +183,7 @@ class TrialExamController extends Controller
         return response()->json([
             'statistics' => $statistics,
             'participants' => $participants,
+            'reset_limit' => $resetLimit,
             'updated_at' => now()->format('H:i:s'),
         ])->header('Cache-Control', 'no-store');
     }

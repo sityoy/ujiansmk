@@ -154,7 +154,7 @@ class ExamResultController extends Controller
             'period' => $assessmentPeriod->loadMissing('academicYear'),
             'schoolClass' => $schoolClass->loadMissing('homeroomTeacher'),
             'subjectGroups' => $subjectGroups,
-            'subjectPages' => $this->subjectPages($subjectGroups),
+            'printColumns' => array_intersect_key($this->scoreColumnLabels(), array_replace(...array_column($subjectGroups, 'columns'))),
             'rows' => $rows,
             'school' => $school,
             'letterheadData' => SchoolProfile::letterheadData($school),
@@ -163,12 +163,7 @@ class ExamResultController extends Controller
 
     private function subjectGroups(Collection $subjects, array $componentsBySubject): array
     {
-        $labels = [
-            ExamQuestionType::MultipleChoice->value => 'PG',
-            ExamQuestionType::ShortAnswer->value => 'Isian Singkat',
-            ExamQuestionType::Essay->value => 'Esai',
-            ExamScoreCalculator::COMBINED_WRITTEN => 'Nilai Tertulis Gabungan',
-        ];
+        $labels = $this->scoreColumnLabels();
 
         return $subjects->map(function (AssessmentSubject $subject) use ($labels, $componentsBySubject): array {
             $types = $subject->questions->map(fn ($question) => $question->question_type->value)->all();
@@ -178,24 +173,14 @@ class ExamResultController extends Controller
         })->all();
     }
 
-    private function subjectPages(array $subjectGroups): array
+    private function scoreColumnLabels(): array
     {
-        $pages = [];
-        $page = [];
-        $columnCount = 0;
-        foreach ($subjectGroups as $group) {
-            $groupSize = count($group['columns']);
-            if ($columnCount + $groupSize > 10) {
-                $pages[] = $page;
-                $page = [];
-                $columnCount = 0;
-            }
-            $page[] = $group;
-            $columnCount += $groupSize;
-        }
-        $pages[] = $page;
-
-        return $pages;
+        return [
+            ExamQuestionType::MultipleChoice->value => 'PG',
+            ExamQuestionType::ShortAnswer->value => 'Isian Singkat',
+            ExamQuestionType::Essay->value => 'Esai',
+            ExamScoreCalculator::COMBINED_WRITTEN => 'Nilai Tertulis Gabungan',
+        ];
     }
 
     private function canPrint(User $user, SchoolClass $schoolClass): bool

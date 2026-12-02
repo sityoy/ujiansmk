@@ -259,6 +259,14 @@ class SchedulingManagementTest extends TestCase
         $this->get(route('scheduling.recap', ['session_weekday' => 3]))
             ->assertOk()
             ->assertSee('Belum ada sesi ujian sesuai filter.');
+
+        $this->get(route('scheduling.recap', ['session_kind' => 'makeup', 'session_date' => '2026-09-07']))
+            ->assertOk()
+            ->assertViewHas('dates', fn ($dates) => $dates->keys()->all() === ['2026-09-07', '2026-09-14'])
+            ->assertViewHas('sessionCount', 1)
+            ->assertViewHas('filename', 'rekap-jadwal-ujian-2026-09-07')
+            ->assertViewHas('shareText', fn (string $text) => str_contains($text, 'Senin, 7 September 2026')
+                && ! str_contains($text, 'Senin, 14 September 2026'));
     }
 
     public function test_principal_can_manage_locations_without_full_scheduling_access(): void

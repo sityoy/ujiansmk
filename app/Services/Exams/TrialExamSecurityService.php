@@ -9,8 +9,6 @@ use Illuminate\Validation\ValidationException;
 
 class TrialExamSecurityService
 {
-    public const LIMIT = ExamSecurityService::LIMIT;
-
     public const CLIENT_CATEGORIES = [
         'tab_hidden',
         'fullscreen_exit',
@@ -29,7 +27,7 @@ class TrialExamSecurityService
             'enabled' => true,
             'locked' => $attempt->status === 'in_progress' && $attempt->security_locked_at !== null,
             'violations' => (int) $attempt->violation_count,
-            'limit' => self::LIMIT,
+            'limit' => $attempt->violation_limit,
             'deadline' => app(TrialExamAttemptService::class)->deadline($attempt)->toIso8601String(),
             'server_time' => now()->toIso8601String(),
         ];
@@ -69,8 +67,8 @@ class TrialExamSecurityService
             ]);
 
             if (! $duplicateSignal) {
-                $attempt->violation_count = min(self::LIMIT, $attempt->violation_count + 1);
-                if ($attempt->violation_count >= self::LIMIT) {
+                $attempt->violation_count = min($attempt->violation_limit, $attempt->violation_count + 1);
+                if ($attempt->violation_count >= $attempt->violation_limit) {
                     $attempt->security_locked_at = now();
                     $attempt->security_lock_version++;
                 }

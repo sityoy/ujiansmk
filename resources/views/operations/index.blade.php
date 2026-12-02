@@ -28,6 +28,12 @@
         <div class="mb-6 rounded-2xl border border-rose-400/20 bg-rose-400/10 px-4 py-3 text-sm text-rose-200">{{ $errors->first() }}</div>
     @endif
 
+    @if (in_array(auth()->user()->role, [\App\Enums\UserRole::SuperAdmin, \App\Enums\UserRole::Committee, \App\Enums\UserRole::Principal], true))
+        <div class="mb-4">
+            <a href="{{ route('operations.security-settings.edit') }}" class="inline-flex rounded-lg border border-white/15 px-4 py-2.5 text-sm font-semibold text-cyan-300">Pengaturan pelanggaran</a>
+        </div>
+    @endif
+
     <form method="GET" class="mb-6 grid gap-3 rounded-2xl border border-white/10 bg-white/[0.035] p-4 md:grid-cols-4">
         @if ($refreshSeconds === 60)<input type="hidden" name="activity_refresh" value="60">@endif
         @if (isset($filters['session_search']))<input type="hidden" name="session_search" value="{{ $filters['session_search'] }}">@endif

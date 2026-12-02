@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\GradingStatus;
+use App\Services\Exams\ExamSecuritySettings;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -12,12 +13,14 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 #[Fillable([
     'trial_exam_id', 'student_id', 'participant_name', 'participant_identifier', 'session_token_hash',
     'status', 'duration_minutes', 'started_at', 'submitted_at', 'score', 'grading_status', 'correct_answers', 'total_questions', 'multiple_choice_questions',
-    'violation_count', 'security_locked_at', 'security_lock_version', 'last_seen_at',
+    'violation_count', 'security_locked_at', 'security_lock_version', 'violation_limit', 'last_seen_at',
     'ip_address', 'user_agent',
 ])]
 class TrialAttempt extends Model
 {
     public const RESET_STATUS = 'reset';
+
+    protected $attributes = ['violation_limit' => ExamSecuritySettings::DEFAULT_LIMIT];
 
     protected function casts(): array
     {
@@ -34,6 +37,7 @@ class TrialAttempt extends Model
             'security_reset_count' => 'integer',
             'security_locked_at' => 'datetime',
             'security_lock_version' => 'integer',
+            'violation_limit' => 'integer',
             'last_seen_at' => 'datetime',
         ];
     }

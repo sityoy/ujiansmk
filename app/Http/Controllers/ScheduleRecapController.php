@@ -13,6 +13,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Validation\Rule;
 
@@ -45,6 +46,7 @@ class ScheduleRecapController extends Controller
             'session_period_id' => ['nullable', 'integer', 'min:1'],
             'session_class_id' => ['nullable', 'integer', 'min:1'],
             'session_grade_level' => ['nullable', 'integer', 'min:1'],
+            'session_date' => ['nullable', 'date_format:Y-m-d'],
             'session_weekday' => ['nullable', 'integer', 'between:1,7'],
             'session_search' => ['nullable', 'string', 'max:255'],
             'session_kind' => ['nullable', Rule::enum(SessionKind::class)],
@@ -57,6 +59,7 @@ class ScheduleRecapController extends Controller
         $gradeLevel = $gradeLevel === null ? null : (int) $gradeLevel;
         $weekday = isset($filters['session_weekday']) ? (int) $filters['session_weekday'] : null;
         $weekdayLabel = $weekday === null ? null : self::WEEKDAYS[$weekday];
+        $date = $filters['session_date'] ?? null;
         $search = trim($filters['session_search'] ?? '');
         $kind = $filters['session_kind'] ?? null;
         $status = $filters['session_status'] ?? null;
@@ -83,9 +86,20 @@ class ScheduleRecapController extends Controller
                 ->visibleInRoster()->where('status', '!=', AssignmentStatus::Cancelled)])
             ->orderBy('starts_at')
             ->orderBy('id')
-            ->get()
-            ->when($weekday !== null, fn ($sessions) => $sessions
-                ->filter(fn (ExamSession $session) => $session->starts_at->copy()->timezone(self::TIMEZONE)->isoWeekday() === $weekday));
+            ->get();
+
+        $dates = $sessions->mapWithKeys(function (ExamSession $session): array {
+            $start = $session->starts_at->copy()->timezone(self::TIMEZONE)->locale('id');
+
+            return [$start->toDateString() => $start->isoFormat('dddd, D MMMM YYYY')];
+        });
+        $dateLabel = $date === null ? null : Carbon::parse($date, self::TIMEZONE)
+            ->locale('id')->isoFormat('dddd, D MMMM YYYY');
+        $sessions = $sessions->filter(function (ExamSession $session) use ($date, $weekday): bool {
+            $start = $session->starts_at->copy()->timezone(self::TIMEZONE);
+
+            return $date !== null ? $start->toDateString() === $date : ($weekday === null || $start->isoWeekday() === $weekday);
+        });
 
         $periods = AssessmentPeriod::with('academicYear')->orderByDesc('starts_on')->get();
         $period = $periods->find($periodId);
@@ -95,7 +109,7 @@ class ScheduleRecapController extends Controller
         $schoolName = $school?->name ?? config('app.name');
         $statuses = ['ready' => 'Terbit atau aktif', ...self::STATUSES];
         $filterLabel = collect([
-            $weekdayLabel ? 'Hari '.$weekdayLabel : null,
+            $dateLabel ?? ($weekdayLabel ? 'Hari '.$weekdayLabel : null),
             $kind ? self::KINDS[$kind] : null,
             $status ? $statuses[$status] : null,
             $search !== '' ? 'Pencarian “'.$search.'”' : null,
@@ -114,8 +128,8 @@ class ScheduleRecapController extends Controller
         }
         foreach ($groups as $group) {
             $shareLines[] = "\n*".$group['period'].'*';
-            foreach ($group['rows']->groupBy('date') as $date => $dateRows) {
-                $shareLines[] = "*{$date}*";
+            foreach ($group['rows']->groupBy('date') as $scheduleDay => $dateRows) {
+                $shareLines[] = "*{$scheduleDay}*";
                 foreach ($dateRows as $row) {
                     $shareLines[] = "• {$row['time']} WIB · {$row['subject']} · {$row['grade']} · {$row['kind']} ({$row['status']}) · {$row['duration']} menit";
                     foreach ($row['locations'] as $location) {
@@ -130,9 +144,9 @@ class ScheduleRecapController extends Controller
             'periods' => $periods,
             'gradeOptions' => $gradeOptions,
             'gradeLevel' => $gradeLevel,
-            'weekdays' => self::WEEKDAYS,
-            'weekday' => $weekday,
-            'filename' => 'rekap-jadwal-ujian'.($weekdayLabel ? '-'.strtolower($weekdayLabel) : ''),
+            'dates' => $dates,
+            'date' => $date,
+            'filename' => 'rekap-jadwal-ujian'.($date ? '-'.$date : ($weekdayLabel ? '-'.strtolower($weekdayLabel) : '')),
             'kinds' => self::KINDS,
             'statuses' => $statuses,
             'filters' => $filters,

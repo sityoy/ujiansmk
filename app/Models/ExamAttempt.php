@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Enums\AttemptStatus;
 use App\Enums\GradingStatus;
+use App\Services\Exams\ExamSecuritySettings;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Model;
@@ -14,12 +15,12 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
     'exam_assignment_id', 'daily_checkin_id', 'status', 'started_at', 'submitted_at',
     'last_seen_at', 'score', 'manual_score', 'uses_point_sum', 'correct_answers', 'incorrect_answers', 'violation_count',
     'device_session_hash', 'ip_address', 'user_agent',
-    'security_enabled', 'security_locked_at', 'security_lock_version', 'grading_status', 'graded_at',
+    'security_enabled', 'security_locked_at', 'security_lock_version', 'violation_limit', 'grading_status', 'graded_at',
 ])]
 #[Hidden(['device_session_hash'])]
 class ExamAttempt extends Model
 {
-    protected $attributes = ['grading_status' => 'automatic'];
+    protected $attributes = ['grading_status' => 'automatic', 'violation_limit' => ExamSecuritySettings::DEFAULT_LIMIT];
 
     protected function casts(): array
     {
@@ -30,6 +31,7 @@ class ExamAttempt extends Model
             'security_enabled' => 'boolean',
             'security_locked_at' => 'datetime',
             'security_lock_version' => 'integer',
+            'violation_limit' => 'integer',
             'started_at' => 'datetime',
             'submitted_at' => 'datetime',
             'last_seen_at' => 'datetime',

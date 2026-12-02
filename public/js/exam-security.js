@@ -57,8 +57,13 @@
     };
     try {
         const restored = JSON.parse(localStorage.getItem(storageKey) || '[]');
-        if (Array.isArray(restored)) queue = restored.filter(item => item && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(item.event_id)
-            && allowedCategories.includes(item.category)).slice(0, violationLimit);
+        if (Array.isArray(restored)) {
+            const valid = restored.filter(item => item && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(item.event_id)
+                && allowedCategories.includes(item.category));
+            queue = valid.filter(item => item.category !== gestureWarning).slice(0, violationLimit);
+            const warning = valid.find(item => item.category === gestureWarning);
+            if (warning) queue.push(warning);
+        }
     } catch (_) { /* Browser storage may be disabled. In-memory delivery remains available. */ }
     const persist = () => {
         try { localStorage.setItem(storageKey, JSON.stringify(queue)); } catch (_) {}

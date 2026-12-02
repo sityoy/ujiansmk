@@ -103,7 +103,7 @@ class ParticipantMonitorLinkController extends Controller
         if ($includeHistory) {
             array_push($columns, 'exam_assignments.id as assignment_id', 'monitor_attempt.id as attempt_id',
                 'exam_assignments.assigned_at', 'monitor_attempt.started_at', 'monitor_attempt.submitted_at',
-                'monitor_attempt.violation_count', 'monitor_attempt.security_locked_at', 'monitor_attempt.security_enabled');
+                'monitor_attempt.violation_count', 'monitor_attempt.security_locked_at', 'monitor_attempt.security_enabled', 'monitor_attempt.violation_limit');
         }
 
         $roster = ExamAssignment::query()->visibleInRoster()
@@ -151,7 +151,6 @@ class ParticipantMonitorLinkController extends Controller
             'classScope' => $classScope,
             'includeHistory' => $includeHistory,
             'history' => $includeHistory ? $this->incidentHistory($participants->getCollection()) : [],
-            'violationLimit' => ExamSecurityService::LIMIT,
             'filters' => $filters,
             'path' => $path,
             'link' => $link,

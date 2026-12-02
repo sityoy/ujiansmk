@@ -68,6 +68,7 @@ class ExamAttemptResetService
                     'submitted_at' => $attempt->submitted_at?->toIso8601String(),
                     'score' => $attempt->score,
                     'violation_count' => (int) $attempt->violation_count,
+                    'violation_limit' => $attempt->violation_limit,
                     'answers' => $attempt->answers->map(fn ($answer) => [
                         'question_id' => $answer->exam_question_id,
                         'answer' => $answer->answer,

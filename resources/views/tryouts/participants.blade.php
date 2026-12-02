@@ -41,7 +41,7 @@
         <div>
             <p class="text-xs uppercase tracking-wider text-cyan-300">{{ $trialExam->questionBank->subject->name }} · Kelas {{ $trialExam->questionBank->grade_level }}</p>
             <h2 class="mt-2 text-2xl font-semibold">{{ $trialExam->title }}</h2>
-            <p class="mt-2 text-sm text-slate-400">{{ $trialExam->duration_minutes }} menit · Batas {{ \App\Services\Exams\TrialExamSecurityService::LIMIT }} pelanggaran</p>
+            <p class="mt-2 text-sm text-slate-400">{{ $trialExam->duration_minutes }} menit · Batas percobaan baru {{ app(\App\Services\Exams\ExamSecuritySettings::class)->limit() }} pelanggaran</p>
         </div>
         <form method="GET" action="{{ route('tryouts.participants.switch') }}">
             <label for="monitored-exam" class="text-sm font-medium text-slate-300">Pilih mata pelajaran</label>
@@ -109,7 +109,7 @@
                             <td data-trial-started class="whitespace-nowrap px-5 py-4 text-slate-400">{{ $attempt?->started_at?->format('d/m/Y H:i:s') ?? '—' }}</td>
                             <td data-trial-submitted class="whitespace-nowrap px-5 py-4 text-slate-400">{{ $attempt?->submitted_at?->format('d/m/Y H:i:s') ?? '—' }}</td>
                             <td class="px-5 py-4"><span data-trial-status class="rounded-full px-2.5 py-1 text-xs {{ !$attempt ? 'bg-slate-400/10 text-slate-300' : ($locked ? 'bg-rose-400/10 text-rose-200' : ($attempt->status === 'submitted' ? 'bg-emerald-400/10 text-emerald-200' : 'bg-amber-400/10 text-amber-200')) }}">{{ $status }}</span></td>
-                            <td class="px-5 py-4 text-slate-300"><p data-trial-violations>{{ $attempt ? $attempt->violation_count.'/'. \App\Services\Exams\TrialExamSecurityService::LIMIT : '—' }} @if($attempt)<span class="text-xs text-slate-500">({{ $attempt->security_incidents_count }} catatan)</span>@endif</p>@if($attempt)<x-exam-incident-history :incidents="$attempt->securityIncidents" />@endif</td>
+                            <td class="px-5 py-4 text-slate-300"><p data-trial-violations>{{ $attempt ? $attempt->violation_count.'/'. $attempt->violation_limit : '—' }} @if($attempt)<span class="text-xs text-slate-500">({{ $attempt->security_incidents_count }} catatan)</span>@endif</p>@if($attempt)<x-exam-incident-history :incidents="$attempt->securityIncidents" />@endif</td>
                             <td class="min-w-64 px-5 py-4">
                                 @if ($canGrade)
                                     @php($gradeUrl = $attempt?->status === 'submitted' && in_array($attempt->grading_status?->value, ['pending', 'graded'], true)
@@ -119,23 +119,23 @@
                                 @endif
                                 @if ($canRestart)
                                     <form method="POST" action="{{ $attempt ? route('tryouts.attempts.restart', [$trialExam, $attempt]) : '' }}"
-                                        data-trial-restart @if (! $attempt) hidden @endif class="mb-2"
+                                        data-trial-restart @if (! $attempt || $attempt->security_reset_count >= $resetLimit) hidden @endif class="mb-2"
                                         onsubmit="return confirm('Reset peserta agar bisa mengulang dari awal? Nilai lama akan dikeluarkan dari rekap aktif.')">
                                         @csrf
                                         <button type="submit" class="rounded-lg border border-amber-300/30 px-3 py-2 text-xs font-semibold text-amber-200">Reset &amp; ulangi simulasi</button>
                                     </form>
                                 @endif
-                                @if($attempt)<p data-reset-used class="mb-2 text-xs text-amber-200">Pemulihan terpakai {{ $attempt->security_reset_count }}/{{ \App\Services\Exams\ExamResetAllowance::LIMIT }} · jatah bersama seluruh petugas</p>@endif
-                                @if ($attempt && $attempt->security_reset_count < \App\Services\Exams\ExamResetAllowance::LIMIT && $attempt->status === 'in_progress' && $attempt->violation_count > 0 && in_array(auth()->user()->role->value, ['super_admin','committee','principal'], true))
+                                @if($attempt)<p data-reset-used class="mb-2 text-xs text-amber-200">Pemulihan terpakai {{ $attempt->security_reset_count }}/{{ $resetLimit }} · Sisa jatah reset {{ max(0, $resetLimit - $attempt->security_reset_count) }}</p>@endif
+                                @if ($attempt && $attempt->security_reset_count < $resetLimit && $attempt->status === 'in_progress' && $attempt->violation_count > 0 && in_array(auth()->user()->role->value, ['super_admin','committee','principal'], true))
                                     <details><summary class="cursor-pointer text-xs font-semibold text-rose-300">Reset pelanggaran</summary>
                                         <form method="POST" action="{{ route('tryouts.attempts.reset-violations', [$trialExam, $attempt]) }}" class="mt-3 space-y-2" onsubmit="return confirm('Reset pelanggaran peserta ini? Jawaban dan waktu tidak direset.')">
                                             @csrf
                                             <textarea name="reason" required minlength="5" maxlength="1000" rows="2" placeholder="Alasan reset..." class="w-full rounded-lg border border-white/10 bg-slate-950 p-2 text-xs"></textarea>
-                                            <button class="rounded-lg border border-rose-300/30 px-3 py-2 text-xs text-rose-200">Reset ke 0/{{ \App\Services\Exams\TrialExamSecurityService::LIMIT }}</button>
+                                            <button class="rounded-lg border border-rose-300/30 px-3 py-2 text-xs text-rose-200">Reset ke 0/{{ $attempt->violation_limit }}</button>
                                         </form>
                                     </details>
                                 @else
-                                    <span class="text-xs text-slate-500">{{ $attempt?->security_reset_count >= \App\Services\Exams\ExamResetAllowance::LIMIT ? 'Batas reset atau izin lanjut tercapai.' : ($attempt ? 'Pemantauan saja' : 'Belum ada aktivitas') }}</span>
+                                    <span class="text-xs text-slate-500">{{ $attempt && $attempt->security_reset_count >= $resetLimit ? 'Batas reset atau izin lanjut tercapai.' : ($attempt ? 'Pemantauan saja' : 'Belum ada aktivitas') }}</span>
                                 @endif
                             </td>
                         </tr>
@@ -197,12 +197,12 @@
                                 }
                             }
                             const resets = row.querySelector('[data-reset-used]');
-                            if (resets) resets.textContent = 'Pemulihan terpakai ' + participant.reset_used + '/' + @json(\App\Services\Exams\ExamResetAllowance::LIMIT) + ' · jatah bersama seluruh petugas';
+                            if (resets) resets.textContent = 'Pemulihan terpakai ' + participant.reset_used + '/' + data.reset_limit + ' · Sisa jatah reset ' + Math.max(0, data.reset_limit - participant.reset_used);
                             if (started) started.textContent = participant.started_at ?? '—';
                             if (submitted) submitted.textContent = participant.submitted_at ?? '—';
                             if (violations) violations.textContent = participant.violations === null
                                 ? '—'
-                                : participant.violations + '/' + @json(\App\Services\Exams\TrialExamSecurityService::LIMIT) + ' (' + participant.incidents + ' catatan)';
+                                : participant.violations + '/' + participant.violation_limit + ' (' + participant.incidents + ' catatan)';
                         });
                         const updated = document.querySelector('[data-trial-updated]');
                         if (updated) updated.textContent = data.updated_at;

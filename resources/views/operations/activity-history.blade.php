@@ -7,7 +7,7 @@
 @section('content')
     @php
         $attempt = $assignment->attempt;
-        $resetLimit = \App\Services\Exams\ExamResetAllowance::LIMIT;
+        $resetLimit = app(\App\Services\Exams\ExamResetAllowance::class)->limit();
         $session = $assignment->examSession;
         $subject = $assignment->assessmentSubject;
         $statuses = [

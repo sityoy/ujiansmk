@@ -9,9 +9,9 @@ function element(extra = {}) {
         addEventListener(name, listener) { this.listeners[name] = listener; }, ...extra };
 }
 const settle = () => new Promise(resolve => setImmediate(resolve));
-function setup({ supported = true, denied = false, initiallyLocked = false, storage = new Map(), prepared = true, oldBrowser = false, memory = 8, fakeTimeouts = false } = {}) {
+function setup({ supported = true, denied = false, initiallyLocked = false, storage = new Map(), prepared = true, oldBrowser = false, memory = 8, fakeTimeouts = false, limit = 2 } = {}) {
     let focused = true;
-    const root = element({ dataset: { stateUrl: '/state', eventUrl: '/events', indexUrl: '/exams', attemptId: '1', locked: initiallyLocked ? '1' : '0' } });
+    const root = element({ dataset: { stateUrl: '/state', eventUrl: '/events', indexUrl: '/exams', attemptId: '1', locked: initiallyLocked ? '1' : '0', violationLimit: String(limit) } });
     const nodes = Object.fromEntries(['security-panel', 'security-title', 'security-message', 'security-network', 'security-continue', 'security-count'].map(id => [id, element()]));
     nodes['security-gesture-notice'] = element({hidden: true});
     nodes['exam-security'] = root;
@@ -34,7 +34,7 @@ function setup({ supported = true, denied = false, initiallyLocked = false, stor
         doc.listeners.fullscreenchange();
     }, style: {}, dataset: {} };
     const page = { nodes, doc, win, posts: [], fail: false, hang: false, storage, state: {
-        status: 'in_progress', locked: initiallyLocked, enabled: true, violations: initiallyLocked ? 2 : 0,
+        status: 'in_progress', locked: initiallyLocked, enabled: true, violations: initiallyLocked ? limit : 0, limit,
         deadline: '2026-09-04T11:00:00Z', server_time: '2026-09-04T10:00:00Z',
     } };
     let sequence = 0;
@@ -59,8 +59,8 @@ function setup({ supported = true, denied = false, initiallyLocked = false, stor
                 if (!processed.has(event.event_id)) {
                     processed.add(event.event_id);
                     if (event.category !== 'gesture_warning') {
-                        page.state.violations = Math.min(2, page.state.violations + 1);
-                        page.state.locked = page.state.violations >= 2;
+                        page.state.violations = Math.min(limit, page.state.violations + 1);
+                        page.state.locked = page.state.violations >= limit;
                     }
                 }
             }
@@ -129,6 +129,18 @@ test('reloading restores an undelivered event with the same ID', async () => {
     await settle();
     assert.equal(page.posts[0].event_id, id);
     assert.equal(page.state.violations, 1);
+});
+
+test('at a limit of one, a queued gesture warning does not displace a recorded departure', async () => {
+    const events = [
+        { event_id: '00000000-0000-4000-8000-000000000008', category: 'gesture_warning' },
+        { event_id: '00000000-0000-4000-8000-000000000009', category: 'tab_hidden' },
+    ];
+    const page = setup({ limit: 1, storage: new Map([['exam-security:1', JSON.stringify(events)]]) });
+    await settle();
+    assert.equal(page.posts[0].category, 'tab_hidden');
+    assert.equal(page.state.violations, 1);
+    assert.equal(page.state.locked, true);
 });
 
 test('unsupported fullscreen falls back to visibility; rejected permission is not a violation', async () => {
