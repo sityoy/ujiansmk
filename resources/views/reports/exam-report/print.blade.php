@@ -61,9 +61,9 @@
                 <dt>NIS / NISN</dt><dd>{{ $row['student']->student_number ?: '—' }} / {{ $row['student']->nisn ?: '—' }}</dd>
                 <dt>Kelas</dt><dd>{{ $schoolClass->name }}</dd>
             </dl>
-            <div class="report-table" role="region" aria-label="Nilai dan tujuan pembelajaran">
+            <div class="report-table" role="region" aria-label="Nilai dan deskripsi capaian kompetensi">
                 <table>
-                    <thead><tr><th style="width:24%">Mata pelajaran</th><th class="score" style="width:12%">Nilai ujian</th><th class="score" style="width:13%">Nilai rapor</th><th>Tujuan pembelajaran dan keterangan</th></tr></thead>
+                    <thead><tr><th style="width:24%">Mata pelajaran</th><th class="score" style="width:12%">Nilai ujian</th><th class="score" style="width:13%">Nilai rapor</th><th>Deskripsi capaian kompetensi</th></tr></thead>
                     <tbody>
                     @foreach ($subjects->groupBy(fn ($item) => $item->report_group ?: 'Umum') as $group => $members)
                         <tr class="group"><th scope="colgroup" colspan="4">{{ $group }}</th></tr>
@@ -73,7 +73,7 @@
                                 <th scope="row">{{ $subject->subject->name }}</th>
                                 <td class="score">{{ $formatScore($grade['original']) }}</td>
                                 <td class="score"><strong>{{ $formatScore($grade['final']) }}</strong></td>
-                                <td>@if ($subject->learning_objective){!! nl2br(e($subject->learning_objective)) !!}<br>@endif{{ $grade['description'] }}</td>
+                                <td>{{ $grade['competency_description'] ?: '—' }}</td>
                             </tr>
                         @endforeach
                     @endforeach

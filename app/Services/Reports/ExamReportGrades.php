@@ -18,6 +18,8 @@ use Illuminate\Validation\ValidationException;
 
 class ExamReportGrades
 {
+    public function __construct(private readonly ExamReportObjectives $objectives) {}
+
     public function controls(): Collection
     {
         return DB::table('exam_report_controls')->pluck('grade_entry_enabled', 'assessment_type');
@@ -75,7 +77,9 @@ class ExamReportGrades
                     'original' => $original,
                     'final' => $final,
                     'adjusted' => $manual !== null,
-                    'adjustment_description' => $manual?->description,
+                    'optimal_objectives' => json_decode($manual?->optimal_objectives ?? '[]', true),
+                    'support_objectives' => json_decode($manual?->support_objectives ?? '[]', true),
+                    'competency_description' => $grade?->description,
                     'description' => $grade?->description ?: ($final !== null
                         ? 'Nilai tersedia'
                         : ($exam ? 'Menunggu koreksi' : 'Belum ada nilai ujian')),
@@ -99,7 +103,8 @@ class ExamReportGrades
     public function adjust(AssessmentSubject $subject, Student $student, User $user, array $input): void
     {
         DB::transaction(function () use ($subject, $student, $user, $input): void {
-            $locked = AssessmentSubject::query()->lockForUpdate()->findOrFail($subject->id);
+            $period = AssessmentPeriod::query()->lockForUpdate()->findOrFail($subject->assessment_period_id);
+            $locked = AssessmentSubject::query()->where('assessment_period_id', $period->id)->lockForUpdate()->findOrFail($subject->id);
             $locked->load('assessmentPeriod', 'schoolClass');
             abort_unless($locked->schoolClass->academic_year_id === $locked->assessmentPeriod->academic_year_id, 404);
             abort_unless(app(MidtermReportAccess::class)->canManageLearningObjective($user, $locked)
@@ -116,13 +121,22 @@ class ExamReportGrades
                 ? DB::table('midterm_subject_results')->where($key)->first() : null;
             $original = $exam?->score;
             $priorScore = $current?->score ?? $ats?->score ?? $original;
-            $priorDescription = $current?->description ?? $ats?->description;
+            $priorDescription = $current ? $current->description : $ats?->description;
+            $savedOptimal = json_decode($current?->optimal_objectives ?? '[]', true);
+            $savedSupport = json_decode($current?->support_objectives ?? '[]', true);
+            [$optimal, $support] = [$savedOptimal, $savedSupport];
+            if (! $restore && ($input['competencies_present'] ?? false)) {
+                [$optimal, $support] = $this->objectives->evaluate($locked, $input, $savedOptimal, $savedSupport);
+            }
             $score = $restore ? ($ats?->score ?? $original) : round((float) $input['score'], 2);
-            $description = $restore ? $ats?->description : ($input['description'] ?? null);
+            $description = $restore ? $ats?->description : $this->objectives->description($optimal, $support);
+            if (! $restore && $description === null && $savedOptimal === [] && $savedSupport === []) {
+                $description = $input['description'] ?? $priorDescription;
+            }
             if ($restore && ! $current) {
                 return;
             }
-            if (! $restore && $current && (float) $current->score === (float) $score && $current->description === $description) {
+            if (! $restore && $current && (float) $current->score === (float) $score && $current->description === $description && $optimal === $savedOptimal && $support === $savedSupport) {
                 return;
             }
 
@@ -131,6 +145,8 @@ class ExamReportGrades
             } else {
                 DB::table('exam_report_grades')->updateOrInsert($key, [
                     'score' => $score, 'description' => $description,
+                    'optimal_objectives' => json_encode($optimal, JSON_THROW_ON_ERROR),
+                    'support_objectives' => json_encode($support, JSON_THROW_ON_ERROR),
                     'created_at' => $current?->created_at ?? now(), 'updated_at' => now(),
                 ]);
             }

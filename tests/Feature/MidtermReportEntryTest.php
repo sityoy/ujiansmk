@@ -319,7 +319,7 @@ class MidtermReportEntryTest extends TestCase
 
         $this->actingAs($principal)->put(route('reports.exam-report.group.update', $subject), ['report_group' => 'Kelompok Umum'])
             ->assertSessionHasNoErrors();
-        $this->get($print)->assertOk()->assertSee('Kelompok Umum')->assertSee('86,50')->assertSee('Menganalisis teks.');
+        $this->get($print)->assertOk()->assertSee('Kelompok Umum')->assertSee('86,50')->assertSee('Hasil tindak lanjut');
         $this->actingAs($homeroom)->get(route('reports.exam-report.print', [$period, $class]))
             ->assertOk()->assertSee($student->full_name)->assertSee('79,00')->assertSee('86,50');
         $this->put($edit, $payload)->assertForbidden();
@@ -335,6 +335,61 @@ class MidtermReportEntryTest extends TestCase
         $this->assertDatabaseCount('exam_report_grades', 0);
         $this->assertDatabaseCount('exam_report_grade_changes', 2);
         $this->assertSame('79.00', $attempt->fresh()->score);
+    }
+
+    public function test_exam_report_uses_a_shared_tp_catalog_and_prints_only_the_students_selected_outcomes(): void
+    {
+        $this->withoutVite();
+        [$period, $class, $student, $component] = $this->makeContext();
+        $period->update(['type' => AssessmentType::ASAS]);
+        $teacher = User::factory()->create(['role' => UserRole::Teacher]);
+        $otherTeacher = User::factory()->create(['role' => UserRole::Teacher]);
+        $class->update(['homeroom_teacher_user_id' => $teacher->id]);
+        $component->update(['teacher_user_id' => $teacher->id, 'learning_objective' => 'Menilai teks laporan.']);
+        $parallel = SchoolClass::create([
+            'academic_year_id' => $period->academic_year_id, 'name' => 'X-2', 'grade_level' => 10,
+        ]);
+        $sibling = AssessmentSubject::create([
+            'assessment_period_id' => $period->id, 'subject_id' => $component->subject_id,
+            'school_class_id' => $parallel->id, 'teacher_user_id' => $otherTeacher->id,
+            'learning_objective' => 'Membahas sumber bacaan.',
+        ]);
+
+        $editTp = route('reports.exam-report.objective.update', $component);
+        $parallelReport = route('reports.exam-report.show', [$period, $parallel, 'component' => $sibling->id]);
+        $this->actingAs($otherTeacher)->get($parallelReport)->assertOk()->assertSee('Menilai teks laporan')->assertSee('Membahas sumber bacaan');
+        $this->put($editTp, ['learning_objective' => 'TP pihak lain'])->assertForbidden();
+
+        $this->actingAs($teacher)->put($editTp, [
+            'learning_objective' => "Menganalisis teks laporan.\nMenyajikan kesimpulan.\nMengenali jenis teks.",
+        ])->assertSessionHasNoErrors();
+        $this->actingAs($otherTeacher)->get($parallelReport)->assertOk()->assertSee('Menganalisis teks laporan');
+
+        $scoreRoute = route('reports.exam-report.grade.update', [$component, $student]);
+        $print = route('reports.exam-report.print', [$period, $class, $student]);
+        $optimal = hash('sha256', 'Menganalisis teks laporan');
+        $support = hash('sha256', 'Menyajikan kesimpulan');
+        $payload = [
+            'action' => 'adjust', 'score' => 84,
+            'competencies_present' => '1', 'optimal_objectives' => [$optimal], 'support_objectives' => [$support],
+            'reason' => 'Penilaian guru mapel',
+        ];
+        $this->actingAs($teacher)->put($scoreRoute, array_replace($payload, ['support_objectives' => [$optimal]]))
+            ->assertSessionHasErrors('support_objectives');
+        $this->put($scoreRoute, array_replace($payload, ['optimal_objectives' => [hash('sha256', 'TP tidak tersedia')]]))
+            ->assertSessionHasErrors('optimal_objectives');
+        $this->put($scoreRoute, $payload)->assertSessionHasNoErrors();
+        $this->get($print)->assertOk()->assertSee('84,00')
+            ->assertSee('Mencapai kompetensi secara optimal dalam menganalisis teks laporan.')
+            ->assertSee('Perlu pendampingan dalam menyajikan kesimpulan.')
+            ->assertDontSee('Mengenali jenis teks');
+        $this->get(route('reports.exam-report.grade.history', [$component, $student]))
+            ->assertOk()->assertSee('Penilaian guru mapel')->assertSee('pendampingan dalam menyajikan kesimpulan');
+
+        $this->put($editTp, ['learning_objective' => 'Mengulas struktur teks.'])->assertSessionHasNoErrors();
+        $this->get($print)->assertOk()->assertSee('pendampingan dalam menyajikan kesimpulan')->assertDontSee('Mengulas struktur teks');
+        $this->get(route('reports.exam-report.show', [$period, $class, 'component' => $component->id]))
+            ->assertOk()->assertSee('TP arsip');
     }
 
     private function makeContext(): array

@@ -7,6 +7,7 @@
         $activeSubject = $subjectId ? $subjects->first() : null;
         $subjectTeacher = $activeSubject && $activeSubject->teacher_user_id === auth()->id() && auth()->user()->role === \App\Enums\UserRole::Teacher;
         $canEditGrade = $entryEnabled && ($subjectTeacher || $canConfigure);
+        $objectiveService = app(\App\Services\Reports\ExamReportObjectives::class);
         $formatScore = fn ($score) => $score === null ? '—' : number_format((float) $score, 2, ',', '.');
     @endphp
     <div class="flex flex-wrap justify-between gap-3">
@@ -40,13 +41,20 @@
                 <div class="min-w-0 rounded-xl border border-white/10 p-4">
                     <h2 class="font-semibold text-white">Tujuan pembelajaran</h2>
                     @if ($subjectTeacher)
+                        <p class="mt-1 text-sm text-slate-400">Tulis satu TP per baris.@if ($period->type !== \App\Enums\AssessmentType::ATS) Daftar ini dipakai untuk mapel, tingkat, dan periode yang sama.@endif</p>
                         <form method="post" action="{{ route('reports.exam-report.objective.update', $activeSubject) }}" class="mt-3 space-y-3">
                             @csrf @method('put')
-                            <textarea aria-label="Tujuan pembelajaran" name="learning_objective" required rows="4" maxlength="{{ $period->type === \App\Enums\AssessmentType::ATS ? 4000 : 12000 }}" class="w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2">{{ $activeSubject->learning_objective }}</textarea>
+                            <textarea aria-label="Tujuan pembelajaran" name="learning_objective" required rows="4" maxlength="{{ $period->type === \App\Enums\AssessmentType::ATS ? 4000 : 12000 }}" class="w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2">{{ implode("\n", $learningObjectives) }}</textarea>
                             <button class="rounded-lg border border-cyan-400/30 px-3 py-2 text-sm text-cyan-300">Simpan TP</button>
                         </form>
                     @else
-                        <p class="mt-2 whitespace-pre-line break-words text-sm text-slate-300">{{ $activeSubject->learning_objective ?: 'Belum diisi oleh guru pengampu.' }}</p>
+                        <ul class="mt-2 space-y-1 text-sm text-slate-300">
+                            @forelse ($learningObjectives as $objective)
+                                <li class="break-words">{{ $loop->iteration }}. {{ $objective }}</li>
+                            @empty
+                                <li>Belum diisi oleh guru pengampu.</li>
+                            @endforelse
+                        </ul>
                     @endif
                 </div>
                 <div class="min-w-0 rounded-xl border border-white/10 p-4">
@@ -72,8 +80,8 @@
                     <tr>
                         <th class="px-4 py-3" scope="col">Peserta didik</th>
                         @if ($activeSubject)
-                            <th class="score-heading px-4 py-3" scope="col">Hasil ujian</th><th class="score-heading px-4 py-3" scope="col">Nilai akhir rapor</th>
-                            <th class="px-4 py-3" scope="col">Keterangan</th><th class="px-4 py-3" scope="col">Riwayat dan tindakan</th>
+                            <th class="score-heading px-4 py-3" scope="col">Nilai acuan CBT</th><th class="score-heading px-4 py-3" scope="col">Nilai akhir rapor</th>
+                            <th class="px-4 py-3" scope="col">Deskripsi capaian</th><th class="px-4 py-3" scope="col">Riwayat dan tindakan</th>
                         @else
                             <th class="score-heading px-4 py-3" scope="col">Rata-rata ujian</th><th class="score-heading px-4 py-3" scope="col">Rata-rata rapor</th>
                         @endif
@@ -94,15 +102,16 @@
                                 <a class="text-cyan-300" href="{{ route('reports.exam-report.grade.history', [$activeSubject, $student]) }}">Riwayat</a>
                                 @if ($canEditGrade)
                                     <details class="mt-2">
-                                        <summary class="cursor-pointer font-semibold text-cyan-300">Sesuaikan nilai</summary>
+                                        <summary class="cursor-pointer font-semibold text-cyan-300">Input nilai dan capaian</summary>
                                         <form method="post" action="{{ route('reports.exam-report.grade.update', [$activeSubject, $student]) }}" class="mt-2 space-y-2">
                                             @csrf @method('put')
                                             <label class="block text-xs">Nilai akhir rapor
                                                 <input name="score" required type="number" min="0" max="100" step="0.01" value="{{ $grade['final'] }}" class="mt-1 block w-full rounded-lg border border-white/10 bg-slate-950 px-2 py-2">
                                             </label>
-                                            <label class="block text-xs">Keterangan
-                                                <textarea name="description" maxlength="1500" rows="2" class="mt-1 block w-full rounded-lg border border-white/10 bg-slate-950 px-2 py-2">{{ $grade['adjustment_description'] ?? '' }}</textarea>
-                                            </label>
+                                            <input type="hidden" name="competencies_present" value="1">
+                                            @include('reports.exam-report.objective-choices', [
+                                                'choices' => $objectiveService->choices($learningObjectives, [...$grade['optimal_objectives'], ...$grade['support_objectives']]),
+                                            ])
                                             <label class="block text-xs">Alasan perubahan
                                                 <input name="reason" required maxlength="500" class="mt-1 block w-full rounded-lg border border-white/10 bg-slate-950 px-2 py-2">
                                             </label>
@@ -131,4 +140,13 @@
             </table>
         </div>
     </div>
+    <script>
+        document.addEventListener('change', (event) => {
+            const checkbox = event.target.closest('input[data-report-objective]');
+            if (!checkbox?.checked) return;
+            checkbox.closest('fieldset').querySelectorAll('input[data-report-objective]').forEach((option) => {
+                if (option !== checkbox) option.checked = false;
+            });
+        });
+    </script>
 @endsection
