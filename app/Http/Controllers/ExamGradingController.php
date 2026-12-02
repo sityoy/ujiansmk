@@ -125,14 +125,15 @@ class ExamGradingController extends Controller
             isset($validated['manual_score']) ? (float) $validated['manual_score'] : null,
         );
 
-        $message = $graded->score === null
+        $final = $graded->reportableScore();
+        $message = $final === null
             ? 'Koreksi disimpan. Nilai akhir dihitung setelah seluruh bagian yang dinilai guru lengkap.'
             : 'Koreksi disimpan dan nilai akhir tersedia di Hasil Ujian.';
 
         if ($request->expectsJson()) {
             return response()->json([
                 'message' => $message,
-                'score' => $graded->score,
+                'score' => $final,
                 'components' => $this->componentScores($graded, $calculator),
             ]);
         }
@@ -142,12 +143,14 @@ class ExamGradingController extends Controller
 
     private function componentScores(ExamAttempt $attempt, ExamScoreCalculator $calculator): array
     {
+        $final = $attempt->reportableScore();
+
         return $calculator->componentScores(
             $attempt->assignment->assessmentSubject->questions,
             $attempt->answers->keyBy('exam_question_id'),
             $attempt->manual_score === null ? null : (float) $attempt->manual_score,
-            $attempt->score === null ? null : (float) $attempt->score,
-            legacy: ! $attempt->uses_point_sum && $attempt->score !== null,
+            $final === null ? null : (float) $final,
+            legacy: ! $attempt->uses_point_sum && $final !== null,
         );
     }
 

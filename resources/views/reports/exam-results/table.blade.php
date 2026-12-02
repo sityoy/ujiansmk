@@ -67,7 +67,7 @@
                 @endforeach
                 <td>
                     {{ $row['average'] === null ? '—' : number_format($row['average'], 2, ',', '.') }}
-                    @if ($row['average'] !== null && ! $row['complete'])<span class="pending">Sementara</span>@endif
+                    @if ($row['average'] !== null && ! $row['complete'])<span class="pending">Sementara · {{ $row['scored_subjects'] }}/{{ $row['subject_count'] }} mapel</span>@endif
                 </td>
                 <td>{{ $row['rank'] ?? '—' }}</td>
             </tr>

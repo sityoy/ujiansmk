@@ -6,7 +6,10 @@
 @section('content')
     <div class="flex flex-wrap items-center justify-between gap-3">
         <a class="text-sm font-medium text-cyan-300" href="{{ route('reports.exam-report.students', [$period, $class]) }}">← Data siswa {{ $class->name }}</a>
-        <a class="rounded-lg border border-cyan-400/30 px-3 py-2 text-sm font-semibold text-cyan-300" href="{{ route('reports.exam-report.print-settings', [$period, $class, 'document' => 'complement', 'student_id' => $student->id]) }}">Cetak pelengkap siswa ini</a>
+        <div class="flex flex-wrap gap-2">
+            <a class="rounded-lg border border-white/10 px-3 py-2 text-sm font-semibold text-cyan-300" href="{{ route('reports.exam-report.archive', [$period, $class, $student]) }}">Arsip rapor terbit</a>
+            <a class="rounded-lg border border-cyan-400/30 px-3 py-2 text-sm font-semibold text-cyan-300" href="{{ route('reports.exam-report.print-settings', [$period, $class, 'document' => 'complement', 'student_id' => $student->id]) }}">Cetak pelengkap siswa ini</a>
+        </div>
     </div>
     <div class="mt-4 rounded-xl border border-white/10 bg-white/[0.035] px-4 py-3 text-sm text-slate-300">
         <p>{{ $class->name }} · NIS {{ $student->student_number ?: '—' }} · NISN {{ $student->nisn ?: '—' }}</p>

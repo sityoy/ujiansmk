@@ -16,6 +16,7 @@ use App\Http\Controllers\Reports\MidtermReportController;
 use App\Http\Controllers\Reports\ExamResultController;
 use App\Http\Controllers\Reports\ExamReportController;
 use App\Http\Controllers\Reports\ReportCardController;
+use App\Http\Controllers\Reports\ReportGradeImportController;
 use App\Http\Controllers\Reports\StudentReportPublicationController;
 use App\Http\Controllers\Reports\MidtermReportEntryController;
 use App\Http\Controllers\ScheduleRecapController;
@@ -323,8 +324,12 @@ Route::middleware(['auth', 'active'])->group(function (): void {
             Route::get('/', [ExamReportController::class, 'index'])->name('index');
             Route::put('/akses', [ExamReportController::class, 'updateControls'])->name('controls.update');
             Route::put('/mapel/{assessmentSubject}/kelompok', [ExamReportController::class, 'updateGroup'])->name('group.update');
+            Route::put('/{assessmentPeriod}/{schoolClass}/pemetaan', [ExamReportController::class, 'updateMapping'])->name('mapping.update');
             Route::put('/mapel/{assessmentSubject}/tp', [ExamReportController::class, 'updateObjective'])->name('objective.update');
             Route::get('/mapel/{assessmentSubject}/tp/template', [ExamReportController::class, 'objectiveTemplate'])->name('objective.template');
+            Route::get('/mapel/{assessmentSubject}/impor/template', [ReportGradeImportController::class, 'template'])->name('grade-import.template');
+            Route::post('/mapel/{assessmentSubject}/impor', [ReportGradeImportController::class, 'preview'])->name('grade-import.preview');
+            Route::post('/mapel/{assessmentSubject}/impor/simpan', [ReportGradeImportController::class, 'store'])->name('grade-import.store');
             Route::put('/mapel/{assessmentSubject}/siswa/{student}', [ExamReportController::class, 'updateGrade'])->name('grade.update');
             Route::get('/mapel/{assessmentSubject}/siswa/{student}/riwayat', [ExamReportController::class, 'history'])->name('grade.history');
             Route::get('/{assessmentPeriod}/{schoolClass}/pengaturan-cetak', [ReportCardController::class, 'settings'])->name('print-settings');
@@ -332,6 +337,7 @@ Route::middleware(['auth', 'active'])->group(function (): void {
             Route::get('/{assessmentPeriod}/{schoolClass}/leger', [ReportCardController::class, 'ledger'])->name('ledger');
             Route::get('/{assessmentPeriod}/{schoolClass}/data-siswa', [ReportCardController::class, 'students'])->name('students');
             Route::get('/{assessmentPeriod}/{schoolClass}/data-siswa/{student}', [ReportCardController::class, 'profile'])->name('profile');
+            Route::get('/{assessmentPeriod}/{schoolClass}/data-siswa/{student}/arsip', [ReportCardController::class, 'archive'])->name('archive');
             Route::put('/{assessmentPeriod}/{schoolClass}/data-siswa/{student}', [ReportCardController::class, 'updateProfile'])->name('profile.update');
             Route::get('/{assessmentPeriod}/{schoolClass}/kelengkapan', [MidtermReportEntryController::class, 'editComplements'])->name('complements');
             Route::put('/{assessmentPeriod}/{schoolClass}/siswa/{student}/publikasi', [StudentReportPublicationController::class, 'update'])->name('publication.update');

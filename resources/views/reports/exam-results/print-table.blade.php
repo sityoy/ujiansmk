@@ -33,7 +33,7 @@
                     @include('reports.exam-results.score-cell', ['key' => 'final', 'result' => $result])
                     <td>
                         {{ $row['average'] === null ? '—' : number_format($row['average'], 2, ',', '.') }}
-                        @if ($row['average'] !== null && ! $row['complete'])<small>Sementara</small>@endif
+                        @if ($row['average'] !== null && ! $row['complete'])<small>Sementara · {{ $row['scored_subjects'] }}/{{ $row['subject_count'] }} mapel</small>@endif
                     </td>
                     <td>{{ $row['rank'] ?? '—' }}</td>
                 </tr>

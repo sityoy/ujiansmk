@@ -98,17 +98,18 @@ class ExamResultController extends Controller
         foreach ($attempts as $attempt) {
             $subject = $subjectsById->get($attempt->assignment->assessment_subject_id);
             $answers = $attempt->answers->keyBy('exam_question_id');
+            $final = $attempt->reportableScore();
             $components = $calculator->componentScores(
                 $subject->questions,
                 $answers,
                 $attempt->manual_score === null ? null : (float) $attempt->manual_score,
-                $attempt->score === null ? null : (float) $attempt->score,
-                legacy: ! $attempt->uses_point_sum && $attempt->score !== null,
+                $final === null ? null : (float) $final,
+                legacy: ! $attempt->uses_point_sum && $final !== null,
             );
             $componentsBySubject[$subject->id] = ($componentsBySubject[$subject->id] ?? []) + $components;
             $results[$attempt->assignment->student_id][$subject->id] = [
                 'components' => $components,
-                'final' => $attempt->score === null ? null : (float) $attempt->score,
+                'final' => $final === null ? null : (float) $final,
             ];
         }
 
@@ -121,6 +122,8 @@ class ExamResultController extends Controller
                 'student' => $student,
                 'results' => $studentResults,
                 'average' => $availableScores->isEmpty() ? null : round($availableScores->avg(), 2),
+                'scored_subjects' => $availableScores->count(),
+                'subject_count' => $subjects->count(),
                 'complete' => $availableScores->count() === $subjects->count(),
                 'rank' => null,
             ];

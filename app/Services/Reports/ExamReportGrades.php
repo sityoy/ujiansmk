@@ -4,6 +4,7 @@ namespace App\Services\Reports;
 
 use App\Enums\AssessmentType;
 use App\Enums\AttemptStatus;
+use App\Enums\GradingStatus;
 use App\Enums\UserRole;
 use App\Models\AssessmentPeriod;
 use App\Models\AssessmentSubject;
@@ -71,19 +72,30 @@ class ExamReportGrades
                 $exam = $exams->get($key);
                 $manual = $adjusted->get($key);
                 $grade = $manual ?? $ats->get($key);
-                $original = $exam?->score;
+                $original = $exam?->reportableScore();
                 $final = $grade?->score ?? $original;
+                $pending = $exam?->status === AttemptStatus::Submitted
+                    && ($exam->grading_status === GradingStatus::Pending || $original === null);
 
                 return [$subject->id => [
                     'original' => $original,
                     'final' => $final,
                     'adjusted' => $manual !== null,
+                    'pending' => $pending,
+                    'source' => match (true) {
+                        $manual !== null => 'Penyesuaian rapor',
+                        $grade !== null => 'Entri rapor ATS',
+                        $original !== null && $exam->grading_status === GradingStatus::Graded => 'Hasil koreksi CBT',
+                        $original !== null => 'Nilai otomatis CBT',
+                        $pending => 'Menunggu koreksi',
+                        default => 'Belum ada nilai',
+                    },
                     'optimal_objectives' => json_decode($manual?->optimal_objectives ?? '[]', true),
                     'support_objectives' => json_decode($manual?->support_objectives ?? '[]', true),
                     'competency_description' => $grade?->description,
                     'description' => $grade?->description ?: ($final !== null
                         ? 'Nilai tersedia'
-                        : ($exam ? 'Menunggu koreksi' : 'Belum ada nilai ujian')),
+                        : ($pending ? 'Menunggu koreksi' : 'Belum ada nilai ujian')),
                 ]];
             });
             $finalGrades = $grades->pluck('final')->filter(fn ($value) => $value !== null);
@@ -94,6 +106,8 @@ class ExamReportGrades
                 'grades' => $grades,
                 'exam_average' => $examGrades->isEmpty() ? null : round($examGrades->avg(), 2),
                 'average' => $finalGrades->isEmpty() ? null : round($finalGrades->avg(), 2),
+                'scored_subjects' => $finalGrades->count(),
+                'subject_count' => $subjects->count(),
                 'complete' => $finalGrades->count() === $subjects->count(),
             ];
         });
@@ -101,58 +115,124 @@ class ExamReportGrades
         return ['period' => $period, 'schoolClass' => $class, 'subjects' => $subjects, 'rows' => $rows];
     }
 
+    public function canAdjust(User $user, AssessmentSubject $subject): bool
+    {
+        return $this->canConfigure($user) || app(MidtermReportAccess::class)->canManageLearningObjective($user, $subject);
+    }
+
     public function adjust(AssessmentSubject $subject, Student $student, User $user, array $input): void
     {
         DB::transaction(function () use ($subject, $student, $user, $input): void {
-            $period = AssessmentPeriod::query()->lockForUpdate()->findOrFail($subject->assessment_period_id);
-            $locked = AssessmentSubject::query()->where('assessment_period_id', $period->id)->lockForUpdate()->findOrFail($subject->id);
-            $locked->load('assessmentPeriod', 'schoolClass');
-            abort_unless($locked->schoolClass->academic_year_id === $locked->assessmentPeriod->academic_year_id, 404);
-            abort_unless(app(MidtermReportAccess::class)->canManageLearningObjective($user, $locked)
-                || $this->canConfigure($user), 403);
-            $student = Student::query()->where('school_class_id', $locked->school_class_id)
-                ->where('is_active', true)->lockForUpdate()->findOrFail($student->id);
-            $this->assertEntryEnabled($locked->assessmentPeriod->type);
-
-            $key = ['assessment_subject_id' => $locked->id, 'student_id' => $student->id];
-            $current = DB::table('exam_report_grades')->where($key)->first();
-            $restore = $input['action'] === 'restore';
-            $exam = $this->originalAttempts([$locked->id], [$student->id])->first();
-            $ats = $locked->assessmentPeriod->type === AssessmentType::ATS
-                ? DB::table('midterm_subject_results')->where($key)->first() : null;
-            $original = $exam?->score;
-            $priorScore = $current?->score ?? $ats?->score ?? $original;
-            $priorDescription = $current ? $current->description : $ats?->description;
-            $savedOptimal = json_decode($current?->optimal_objectives ?? '[]', true);
-            $savedSupport = json_decode($current?->support_objectives ?? '[]', true);
-            [$optimal, $support] = [$savedOptimal, $savedSupport];
-            if (! $restore && ($input['competencies_present'] ?? false)) {
-                [$optimal, $support] = $this->objectives->evaluate($locked, $input, $savedOptimal, $savedSupport);
-            }
-            $score = $restore ? ($ats?->score ?? $original) : round((float) $input['score'], 2);
-            $description = $restore ? $ats?->description : $this->objectives->description($optimal, $support);
-            if (! $restore && $description === null && $savedOptimal === [] && $savedSupport === []) {
-                $description = $input['description'] ?? $priorDescription;
-            }
-            if ($restore && ! $current) {
-                return;
-            }
-            if (! $restore && $current && (float) $current->score === (float) $score && $current->description === $description && $optimal === $savedOptimal && $support === $savedSupport) {
-                return;
-            }
-
-            if ($restore) {
-                DB::table('exam_report_grades')->where($key)->delete();
-            } else {
-                DB::table('exam_report_grades')->updateOrInsert($key, [
-                    'score' => $score, 'description' => $description,
-                    'optimal_objectives' => json_encode($optimal, JSON_THROW_ON_ERROR),
-                    'support_objectives' => json_encode($support, JSON_THROW_ON_ERROR),
-                    'created_at' => $current?->created_at ?? now(), 'updated_at' => now(),
-                ]);
-            }
-            $this->recordChange($locked, $student->id, $user, $priorScore, $score, $original, $priorDescription, $description, $input['reason']);
+            $locked = $this->lockForEntry($subject, $user);
+            $this->applyAdjustments($locked, $user, [$student->id => $input]);
         }, 3);
+    }
+
+    /**
+     * @param  array<int, array{score: float|int, previous: float|int|null, adjusted: bool}>  $entries
+     */
+    public function adjustBatch(AssessmentSubject $subject, User $user, array $entries, string $reason): int
+    {
+        return DB::transaction(function () use ($subject, $user, $entries, $reason): int {
+            $locked = $this->lockForEntry($subject, $user);
+            $input = array_map(fn (array $entry) => [...$entry, 'action' => 'adjust', 'reason' => $reason], $entries);
+
+            return $this->applyAdjustments($locked, $user, $input);
+        }, 3);
+    }
+
+    private function lockForEntry(AssessmentSubject $subject, User $user): AssessmentSubject
+    {
+        $period = AssessmentPeriod::query()->lockForUpdate()->findOrFail($subject->assessment_period_id);
+        $locked = AssessmentSubject::query()->where('assessment_period_id', $period->id)->lockForUpdate()->findOrFail($subject->id);
+        $locked->setRelation('assessmentPeriod', $period)->load('schoolClass');
+        abort_unless($locked->schoolClass->academic_year_id === $period->academic_year_id, 404);
+        abort_unless($this->canAdjust($user, $locked), 403);
+        $this->assertEntryEnabled($period->type);
+
+        return $locked;
+    }
+
+    private function applyAdjustments(AssessmentSubject $subject, User $user, array $inputs): int
+    {
+        $students = Student::query()->where('school_class_id', $subject->school_class_id)->where('is_active', true)
+            ->whereKey(array_keys($inputs))->orderBy('id')->lockForUpdate()->get();
+        abort_unless($students->count() === count($inputs), 404);
+
+        $studentIds = $students->modelKeys();
+        $exams = $this->originalAttempts([$subject->id], $studentIds)->lockForUpdate()->get()->keyBy(fn ($attempt) => $attempt->assignment->student_id);
+        $manual = DB::table('exam_report_grades')->where('assessment_subject_id', $subject->id)
+            ->whereIn('student_id', $studentIds)->get()->keyBy('student_id');
+        $ats = $subject->assessmentPeriod->type === AssessmentType::ATS
+            ? DB::table('midterm_subject_results')->where('assessment_subject_id', $subject->id)
+                ->whereIn('student_id', $studentIds)->lockForUpdate()->get()->keyBy('student_id')
+            : collect();
+
+        $changed = 0;
+        foreach ($students as $student) {
+            $input = $inputs[$student->id];
+            $current = $manual->get($student->id);
+            $midterm = $ats->get($student->id);
+            $original = $exams->get($student->id)?->reportableScore();
+            $priorScore = $current?->score ?? $midterm?->score ?? $original;
+            if (array_key_exists('previous', $input)) {
+                $expected = $input['previous'] === null ? null : (float) $input['previous'];
+                $actual = $priorScore === null ? null : (float) $priorScore;
+                if ($expected !== $actual || $input['adjusted'] !== ($current !== null)) {
+                    throw ValidationException::withMessages(['file' => 'Nilai berubah setelah pratinjau dibuat. Tinjau ulang file sebelum menyimpan.']);
+                }
+            }
+
+            $changed += (int) $this->writeAdjustment($subject, $student, $user, $input, $current, $midterm, $original, $priorScore);
+        }
+
+        return $changed;
+    }
+
+    private function writeAdjustment(
+        AssessmentSubject $subject,
+        Student $student,
+        User $user,
+        array $input,
+        ?object $current,
+        ?object $midterm,
+        ?string $original,
+        mixed $priorScore,
+    ): bool {
+        $restore = $input['action'] === 'restore';
+        $priorDescription = $current ? $current->description : $midterm?->description;
+        $savedOptimal = json_decode($current?->optimal_objectives ?? '[]', true);
+        $savedSupport = json_decode($current?->support_objectives ?? '[]', true);
+        [$optimal, $support] = [$savedOptimal, $savedSupport];
+        if (! $restore && ($input['competencies_present'] ?? false)) {
+            [$optimal, $support] = $this->objectives->evaluate($subject, $input, $savedOptimal, $savedSupport);
+        }
+        $score = $restore ? ($midterm?->score ?? $original) : round((float) $input['score'], 2);
+        $description = $restore ? $midterm?->description : $this->objectives->description($optimal, $support);
+        if (! $restore && $description === null && (! ($input['competencies_present'] ?? false) || ($savedOptimal === [] && $savedSupport === []))) {
+            $description = $input['description'] ?? $priorDescription;
+        }
+        if ($restore && ! $current) {
+            return false;
+        }
+        if (! $restore && $current && (float) $current->score === (float) $score && $current->description === $description && $optimal === $savedOptimal && $support === $savedSupport) {
+            return false;
+        }
+
+        $key = ['assessment_subject_id' => $subject->id, 'student_id' => $student->id];
+        if ($restore) {
+            DB::table('exam_report_grades')->where($key)->delete();
+        } else {
+            DB::table('exam_report_grades')->updateOrInsert($key, [
+                'score' => $score, 'description' => $description,
+                'optimal_objectives' => json_encode($optimal, JSON_THROW_ON_ERROR),
+                'support_objectives' => json_encode($support, JSON_THROW_ON_ERROR),
+                'created_at' => $current?->created_at ?? now(), 'updated_at' => now(),
+            ]);
+        }
+        $this->recordChange($subject, $student->id, $user, $priorScore, $score, $original, $priorDescription, $description, $input['reason']);
+
+        return true;
     }
 
     public function recordChange(AssessmentSubject $subject, int $studentId, User $user, mixed $previous, mixed $next, mixed $original, ?string $before, ?string $after, string $reason): void

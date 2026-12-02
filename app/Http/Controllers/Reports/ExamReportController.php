@@ -15,6 +15,7 @@ use App\Services\Reports\ExamReportGrades;
 use App\Services\Reports\ExamReportObjectives;
 use App\Services\Reports\MidtermReportAccess;
 use App\Services\Reports\MidtermReportService;
+use App\Services\Reports\ReportProgress;
 use App\Services\Students\StudentSpreadsheetService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
@@ -25,7 +26,6 @@ use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Throwable;
-use ZipArchive;
 
 class ExamReportController extends Controller
 {
@@ -47,7 +47,11 @@ class ExamReportController extends Controller
             'objectives' => $subjects ? 'Tujuan Pembelajaran' : null,
             'entry' => $subjects ? 'Input Nilai' : null,
             'saved' => $subjects || $homeroom ? 'Nilai Tersimpan' : null,
+            'descriptions' => $subjects || $homeroom ? 'Cek Deskripsi' : null,
             'status' => $subjects || $homeroom ? 'Cek Penilaian' : null,
+            'statistics' => $subjects || $homeroom ? 'Statistik Nilai' : null,
+            'progress' => $subjects || $homeroom ? 'Perkembangan Nilai' : null,
+            'mapping' => $this->grades->canConfigure($user) ? 'Pemetaan Mapel' : null,
             'activities' => $coach || $homeroom ? ($homeroom ? 'Kelengkapan & Ekskul' : 'Nilai Ekskul') : null,
             'print' => $homeroom ? 'Cetak Nilai' : null,
             'ledger' => $homeroom ? 'Leger Rapor' : null,
@@ -105,15 +109,18 @@ class ExamReportController extends Controller
         ])->header('Cache-Control', 'private, no-store');
     }
 
-    public function show(Request $request, AssessmentPeriod $assessmentPeriod, SchoolClass $schoolClass): Response
+    public function show(Request $request, AssessmentPeriod $assessmentPeriod, SchoolClass $schoolClass, ReportProgress $history): Response
     {
         $user = $request->user();
         $input = $request->validate([
             'component' => 'nullable|integer|min:1',
-            'section' => 'nullable|in:overview,entry,objectives,saved,status',
+            'section' => 'nullable|in:overview,entry,objectives,saved,descriptions,status,statistics,progress,mapping',
+            'student_id' => 'nullable|integer|min:1',
             'q' => 'nullable|string|max:100',
         ]);
         $section = $input['section'] ?? 'overview';
+        $canConfigure = $this->grades->canConfigure($user);
+        abort_if($section === 'mapping' && ! $canConfigure, 403);
         $canPrint = $this->access->canPrint($user, $schoolClass);
         $teacherId = (! $canPrint || ($user->role === UserRole::Teacher && in_array($section, ['entry', 'objectives'], true)))
             ? $user->id : null;
@@ -121,7 +128,7 @@ class ExamReportController extends Controller
             ->when($teacherId, fn ($subjects) => $subjects->where('teacher_user_id', $teacherId))
             ->with('subject')->get()->sortBy('subject.name');
         $subjectId = isset($input['component']) ? (int) $input['component'] : null;
-        if (in_array($section, ['entry', 'objectives'], true)) {
+        if (in_array($section, ['entry', 'objectives', 'descriptions'], true)) {
             $subjectId ??= $subjectOptions->first()?->id;
         }
 
@@ -133,10 +140,19 @@ class ExamReportController extends Controller
             )->contains(fn ($value) => str_contains(mb_strtolower((string) $value), mb_strtolower($search))));
         }
 
+        $studentId = $section === 'progress' && isset($input['student_id']) ? (int) $input['student_id'] : null;
+        $students = $section === 'progress' ? $report['rows']->pluck('student') : collect();
+        abort_if($studentId && ! $students->contains('id', $studentId), 404);
+        $progress = $section === 'progress'
+            ? $history->periods($schoolClass, $teacherId, $studentId, $subjectOptions->firstWhere('id', $subjectId)?->subject_id)
+            : collect();
+
         return response()->view('reports.exam-report.show', [
             ...$report, 'subjectOptions' => $subjectOptions, 'subjectId' => $subjectId, 'section' => $section, 'search' => $search,
-            'learningObjectives' => $subjectId ? $this->objectives->catalog($report['subjects']->first()) : [],
-            'canPrint' => $canPrint, 'canConfigure' => $this->grades->canConfigure($user),
+            'learningObjectives' => $subjectId && in_array($section, ['overview', 'entry', 'objectives'], true)
+                ? $this->objectives->catalog($report['subjects']->first()) : [],
+            'canPrint' => $canPrint, 'canConfigure' => $canConfigure,
+            'students' => $students, 'studentId' => $studentId, 'progress' => $progress,
             'entryEnabled' => (bool) $this->grades->controls()->get($assessmentPeriod->type->value),
         ])->header('Cache-Control', 'private, no-store');
     }
@@ -158,6 +174,25 @@ class ExamReportController extends Controller
         }, 3);
 
         return back()->with('status', 'Akses pengisian nilai rapor diperbarui.');
+    }
+
+    public function updateMapping(Request $request, AssessmentPeriod $assessmentPeriod, SchoolClass $schoolClass): RedirectResponse
+    {
+        abort_unless($this->grades->canConfigure($request->user()), 403);
+        abort_unless($assessmentPeriod->academic_year_id === $schoolClass->academic_year_id, 404);
+        $data = $request->validate(['groups' => 'required|array', 'groups.*' => 'nullable|string|max:100'])['groups'];
+
+        DB::transaction(function () use ($assessmentPeriod, $schoolClass, $data): void {
+            $period = AssessmentPeriod::query()->lockForUpdate()->findOrFail($assessmentPeriod->id);
+            $components = $period->assessmentSubjects()->where('school_class_id', $schoolClass->id)
+                ->whereIn('id', array_keys($data))->lockForUpdate()->get();
+            abort_unless($components->count() === count($data) && $components->every(fn ($component) => array_key_exists($component->id, $data)), 404);
+            foreach ($components as $component) {
+                $component->forceFill(['report_group' => $data[$component->id]])->save();
+            }
+        }, 3);
+
+        return back()->with('status', 'Pemetaan mapel rapor kelas disimpan.');
     }
 
     public function updateGroup(Request $request, AssessmentSubject $assessmentSubject): RedirectResponse
@@ -184,22 +219,35 @@ class ExamReportController extends Controller
         $data = $request->validate([
             'learning_objective' => ['required_without:tp_file', 'nullable', 'string', 'max:'.$limit],
             'tp_file' => ['nullable', 'file', 'mimes:xlsx,csv', 'extensions:xlsx,csv', 'max:512'],
+            'import_mode' => ['nullable', Rule::in(['append', 'replace'])],
         ]);
         $objective = isset($data['tp_file'])
             ? $this->importObjectives($request, $spreadsheets, $limit)
             : $data['learning_objective'];
 
+        $append = isset($data['tp_file']) && ($data['import_mode'] ?? 'replace') === 'append';
         if ($isAts) {
+            if ($append) {
+                $objective = implode("\n", $reports->objectives($assessmentSubject->learning_objective."\n".$objective));
+            }
             $request->merge(['learning_objective' => $objective]);
 
             return $ats->updateLearningObjective($request, $assessmentSubject, $this->access, $reports);
         }
 
-        DB::transaction(function () use ($request, $assessmentSubject, $objective): void {
+        DB::transaction(function () use ($request, $assessmentSubject, $objective, $append, $reports, $limit): void {
             $period = AssessmentPeriod::query()->lockForUpdate()->findOrFail($assessmentSubject->assessment_period_id);
             $locked = AssessmentSubject::query()->where('assessment_period_id', $period->id)->lockForUpdate()->findOrFail($assessmentSubject->id);
             abort_unless($this->access->canManageLearningObjective($request->user(), $locked), 403);
-            $this->objectives->save($locked->setRelation('assessmentPeriod', $period), $objective);
+            $locked->setRelation('assessmentPeriod', $period);
+            if ($append) {
+                $combined = implode("\n", $this->objectives->catalog($locked))."\n".$objective;
+                $objective = implode("\n", $reports->objectives($combined));
+            }
+            if (mb_strlen($objective) > $limit) {
+                throw ValidationException::withMessages(['tp_file' => 'Daftar TP gabungan melebihi batas '.$limit.' karakter.']);
+            }
+            $this->objectives->save($locked, $objective);
         }, 3);
 
         return back()->with('status', 'Tujuan pembelajaran disimpan.');
@@ -223,27 +271,8 @@ class ExamReportController extends Controller
         $invalid = fn () => ValidationException::withMessages([
             'tp_file' => 'File belum bisa dibaca. Gunakan template dengan kolom Tujuan Pembelajaran dan satu TP per baris.',
         ]);
-        if (strtolower($file->getClientOriginalExtension()) === 'xlsx') {
-            // The workbook reader expands XML into memory. Bound the expanded size for TP imports.
-            $zip = new ZipArchive;
-            if ($zip->open($file->getRealPath(), ZipArchive::RDONLY) !== true) {
-                throw $invalid();
-            }
-            try {
-                $bytes = 0;
-                for ($index = 0; $index < $zip->numFiles; $index++) {
-                    $bytes += $zip->statIndex($index)['size'] ?? 0;
-                    if ($bytes > 4 * 1024 * 1024) {
-                        throw $invalid();
-                    }
-                }
-            } finally {
-                $zip->close();
-            }
-        }
-
         try {
-            $rows = $spreadsheets->readTable($file, columnLimit: 12);
+            $rows = $spreadsheets->readTable($file, columnLimit: 12, expandedByteLimit: 4 * 1024 * 1024);
         } catch (Throwable) {
             throw $invalid();
         }

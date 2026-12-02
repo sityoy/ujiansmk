@@ -5,6 +5,10 @@
     'objectives' => 'Tujuan Pembelajaran',
     'entry' => 'Input Nilai',
     'saved' => 'Nilai Tersimpan',
+    'descriptions' => 'Cek Deskripsi',
+    'statistics' => 'Statistik Nilai',
+    'progress' => 'Perkembangan Nilai',
+    'mapping' => 'Pemetaan Mapel',
     'status' => 'Cek Penilaian',
     default => 'Rapor',
 })
@@ -34,12 +38,16 @@
             'objectives' => $mayEnter ? 'Tujuan Pembelajaran' : null,
             'entry' => $mayEnter ? 'Input Nilai' : null,
             'saved' => 'Nilai Tersimpan',
+            'descriptions' => 'Cek Deskripsi',
+            'statistics' => 'Statistik Nilai',
+            'progress' => 'Perkembangan Nilai',
+            'mapping' => $canConfigure ? 'Pemetaan Mapel' : null,
             'status' => 'Cek Penilaian',
         ]);
     @endphp
     <nav aria-label="Menu penilaian kelas" class="mt-3 flex flex-wrap gap-2">
         @foreach ($modes as $key => $label)
-            @php($retainSubject = $activeSubject && (!in_array($key, ['entry', 'objectives'], true) || $subjectTeacher || $canConfigure))
+            @php($retainSubject = $activeSubject && $key !== 'mapping' && (!in_array($key, ['entry', 'objectives'], true) || $subjectTeacher || $canConfigure))
             <a class="rounded-lg px-3 py-2 text-sm font-semibold {{ $section === $key ? 'bg-cyan-400 text-slate-950' : 'border border-white/10 text-cyan-300' }}"
                @if($section === $key) aria-current="page" @endif
                href="{{ route('reports.exam-report.show', [$period, $schoolClass, 'section' => $key, 'component' => $retainSubject ? $subjectId : null]) }}">{{ $label }}</a>
@@ -51,12 +59,13 @@
     @if (!$entryEnabled && in_array($section, ['overview', 'entry'], true))
         <p class="mt-3 text-sm text-amber-300">Pengisian dan perubahan nilai sedang ditutup oleh Super Admin.</p>
     @endif
+    @unless ($section === 'mapping')
     <section class="mt-4 rounded-2xl border border-white/10 bg-white/[0.035] p-4 sm:p-6">
         <form class="flex flex-wrap items-end gap-3">
             <input type="hidden" name="section" value="{{ $section }}">
             <label class="min-w-0 text-sm text-slate-300">Mata pelajaran
                 <select name="component" class="mt-1 block w-full max-w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2.5">
-                    @if (!in_array($section, ['entry', 'objectives'], true))
+                    @if (!in_array($section, ['entry', 'objectives', 'descriptions'], true))
                         <option value="">Semua mapel yang dapat diakses</option>
                     @endif
                     @foreach ($subjectOptions as $subject)
@@ -64,9 +73,19 @@
                     @endforeach
                 </select>
             </label>
-            @if (in_array($section, ['overview', 'entry', 'saved'], true))
+            @if (in_array($section, ['overview', 'entry', 'saved', 'descriptions'], true))
                 <label class="min-w-0 text-sm text-slate-300">Cari siswa
                     <input type="search" name="q" value="{{ $search }}" maxlength="100" placeholder="Nama, NIS, atau NISN" class="mt-1 block w-full rounded-lg border border-white/10 bg-slate-950 px-3 py-2">
+                </label>
+            @endif
+            @if ($section === 'progress')
+                <label class="min-w-0 max-w-full text-sm text-slate-300">Siswa
+                    <select name="student_id" class="mt-1 block w-full max-w-full rounded-lg border border-white/10 bg-slate-950 px-3 py-2">
+                        <option value="">Rata-rata kelas</option>
+                        @foreach ($students as $student)
+                            <option value="{{ $student->id }}" @selected($studentId === $student->id)>{{ $student->full_name }}</option>
+                        @endforeach
+                    </select>
                 </label>
             @endif
             <button class="rounded-lg bg-cyan-400 px-4 py-2 text-sm font-semibold text-slate-950">Tampilkan</button>
@@ -76,8 +95,29 @@
         @elseif (!$activeSubject && $section === 'overview')
             <p class="mt-3 text-sm text-slate-400">Pilih satu mapel untuk melihat nilai, tujuan pembelajaran, dan riwayat perubahan.</p>
         @endif
+        @if ($section === 'entry' && $canEditGrade)
+            <details class="mt-4 rounded-lg border border-white/10 p-3" @if($errors->has('file')) open @endif>
+                <summary class="cursor-pointer text-sm font-semibold text-cyan-300">Impor Nilai Rapor dari Excel</summary>
+                <form method="post" action="{{ route('reports.exam-report.grade-import.preview', $activeSubject) }}" enctype="multipart/form-data" class="mt-3 space-y-3">
+                    @csrf
+                    <p class="text-sm text-slate-400">Isi nilai akhir untuk siswa yang ingin diperbarui, lalu periksa pratinjaunya.</p>
+                    <a class="inline-block text-sm font-semibold text-cyan-300" href="{{ route('reports.exam-report.grade-import.template', $activeSubject) }}">Unduh template kelas dan mapel ini</a>
+                    <label class="block w-full max-w-sm text-sm text-slate-300">File Excel
+                        <input name="file" type="file" accept=".xlsx" required class="mt-1 block w-full min-w-0 rounded-lg border border-white/10 p-2 text-xs">
+                    </label>
+                    <button class="rounded-lg bg-cyan-400 px-3 py-2 text-sm font-semibold text-slate-950">Periksa file</button>
+                </form>
+            </details>
+        @endif
     </section>
-    @if ($section === 'status')
+    @endunless
+    @if ($section === 'mapping')
+        @include('reports.exam-report.mapping')
+    @elseif ($section === 'statistics')
+        @include('reports.exam-report.statistics')
+    @elseif ($section === 'progress')
+        @include('reports.exam-report.progress')
+    @elseif ($section === 'status')
         @include('reports.exam-report.status')
     @elseif ($section !== 'objectives')
     <div class="mt-5 rounded-2xl border border-white/10">
@@ -86,7 +126,10 @@
                 <thead class="bg-slate-950/60 text-slate-300">
                     <tr>
                         <th class="px-4 py-3" scope="col">Peserta didik</th>
-                        @if ($activeSubject)
+                        @if ($section === 'descriptions')
+                            <th class="px-4 py-3" scope="col">Deskripsi capaian tersimpan</th>
+                            <th class="px-4 py-3" scope="col">Status</th>
+                        @elseif ($activeSubject)
                             <th class="score-heading px-4 py-3" scope="col">Nilai acuan CBT</th><th class="score-heading px-4 py-3" scope="col">Nilai akhir rapor</th>
                             <th class="px-4 py-3" scope="col">Deskripsi capaian</th><th class="px-4 py-3" scope="col">Riwayat dan tindakan</th>
                         @else
@@ -100,10 +143,14 @@
                     @php($student = $row['student'])
                     <tr class="border-t border-white/10">
                         <th scope="row" class="min-w-36 px-4 py-3 font-semibold text-white">{{ $student->full_name }}<br><span class="text-xs font-normal text-slate-400">NIS {{ $student->student_number }}</span></th>
-                        @if ($activeSubject)
+                        @if ($section === 'descriptions')
+                            @php($grade = $row['grades'][$activeSubject->id])
+                            <td class="min-w-48 break-words px-4 py-3">{{ $grade['competency_description'] ?? '—' }}</td>
+                            <td class="px-4 py-3">{{ $grade['competency_description'] ? 'Tersimpan' : 'Belum ada deskripsi' }}</td>
+                        @elseif ($activeSubject)
                             @php($grade = $row['grades'][$activeSubject->id])
                             <td class="px-4 py-3">{{ $formatScore($grade['original']) }}</td>
-                            <td class="px-4 py-3">{{ $formatScore($grade['final']) }}</td>
+                            <td class="px-4 py-3">{{ $formatScore($grade['final']) }}<span class="mt-1 block text-xs text-slate-400">{{ $grade['source'] }}</span></td>
                             <td class="min-w-36 break-words px-4 py-3">{{ $grade['description'] }}</td>
                             <td class="min-w-40 px-4 py-3">
                                 <a class="text-cyan-300" href="{{ route('reports.exam-report.grade.history', [$activeSubject, $student]) }}">Riwayat</a>
@@ -134,7 +181,12 @@
                             </td>
                         @else
                             <td class="px-4 py-3">{{ $formatScore($row['exam_average']) }}</td>
-                            <td class="px-4 py-3">{{ $formatScore($row['average']) }} @if (!$row['complete'] && $row['average'] !== null)<span class="text-xs text-amber-300">Sementara</span>@endif</td>
+                            <td class="px-4 py-3">
+                                {{ $formatScore($row['average']) }}
+                                @if (!$row['complete'])
+                                    <span class="block text-xs text-amber-300">{{ $row['average'] === null ? 'Belum ada nilai' : 'Sementara' }} · {{ $row['scored_subjects'] }}/{{ $row['subject_count'] }} mapel</span>
+                                @endif
+                            </td>
                         @endif
                         @if ($canPrint)
                             <td class="px-4 py-3"><a class="text-cyan-300" href="{{ route('reports.exam-report.print-settings', [$period, $schoolClass, 'student_id' => $student->id]) }}">Rapor siswa</a></td>

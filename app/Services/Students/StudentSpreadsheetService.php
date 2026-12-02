@@ -32,11 +32,11 @@ class StudentSpreadsheetService
     }
 
     /** @return array<int, array<string, string|null>> */
-    public function readTable(UploadedFile $file, ?int $columnLimit = null): array
+    public function readTable(UploadedFile $file, ?int $columnLimit = null, ?int $expandedByteLimit = null): array
     {
         $rows = match (strtolower($file->getClientOriginalExtension())) {
             'csv' => $this->readCsv($file->getRealPath()),
-            'xlsx' => $this->readXlsx($file->getRealPath(), $columnLimit),
+            'xlsx' => $this->readXlsx($file->getRealPath(), $columnLimit, $expandedByteLimit),
             default => throw new RuntimeException('Format file harus .xlsx atau .csv.'),
         };
 
@@ -140,7 +140,7 @@ class StudentSpreadsheetService
     }
 
     /** @return array<int, array<int, string>> */
-    private function readXlsx(string $path, ?int $columnLimit): array
+    private function readXlsx(string $path, ?int $columnLimit, ?int $expandedByteLimit): array
     {
         $this->ensureZipAvailable();
 
@@ -148,6 +148,17 @@ class StudentSpreadsheetService
 
         if ($zip->open($path) !== true) {
             throw new RuntimeException('File Excel tidak dapat dibuka.');
+        }
+
+        if ($expandedByteLimit !== null) {
+            $bytes = 0;
+            for ($index = 0; $index < $zip->numFiles; $index++) {
+                $bytes += $zip->statIndex($index)['size'] ?? 0;
+                if ($bytes > $expandedByteLimit) {
+                    $zip->close();
+                    throw new RuntimeException('Isi file Excel melebihi ukuran yang didukung.');
+                }
+            }
         }
 
         $sharedStrings = [];

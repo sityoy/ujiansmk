@@ -3,7 +3,6 @@
 namespace App\Services\Reports;
 
 use App\Enums\AssessmentType;
-use App\Enums\AttemptStatus;
 use App\Enums\Semester;
 use App\Models\AssessmentPeriod;
 use App\Models\AssessmentSubject;
@@ -12,6 +11,7 @@ use App\Models\MidtermAttendanceSummary;
 use App\Models\SchoolClass;
 use App\Models\Student;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
 class MidtermReportService
@@ -88,7 +88,11 @@ class MidtermReportService
             ->orderBy('full_name')
             ->get();
 
-        $rows = $students->map(function (Student $student) use ($subjects, $extracurriculars, $attendance): array {
+        $adjusted = DB::table('exam_report_grades')->whereIn('assessment_subject_id', $subjectIds)
+            ->whereIn('student_id', $students->modelKeys())->get()
+            ->groupBy('student_id')->map(fn (Collection $grades) => $grades->keyBy('assessment_subject_id'));
+
+        $rows = $students->map(function (Student $student) use ($subjects, $extracurriculars, $attendance, $adjusted): array {
             $assignments = $student->examAssignments->keyBy('assessment_subject_id');
             $scores = [];
             $descriptions = [];
@@ -97,11 +101,10 @@ class MidtermReportService
 
             foreach ($subjects as $assessmentSubject) {
                 $attempt = $assignments->get($assessmentSubject->id)?->attempt;
-                $result = $assessmentSubject->midtermResults->firstWhere('student_id', $student->id);
-                $attemptScore = $attempt?->status === AttemptStatus::Submitted && $attempt->score !== null
-                    ? (float) $attempt->score
-                    : null;
-                $score = $result ? (float) $result->score : $attemptScore;
+                $result = $adjusted->get($student->id)?->get($assessmentSubject->id)
+                    ?? $assessmentSubject->midtermResults->firstWhere('student_id', $student->id);
+                $rawScore = $result?->score ?? $attempt?->reportableScore();
+                $score = $rawScore === null ? null : (float) $rawScore;
 
                 $scores[$assessmentSubject->id] = $score;
                 $descriptions[$assessmentSubject->id] = $result?->description
@@ -120,7 +123,7 @@ class MidtermReportService
                 'scores' => $scores,
                 'descriptions' => $descriptions,
                 'total' => round($total, 2),
-                'average' => $subjectCount > 0 ? round($total / $subjectCount, 2) : 0.0,
+                'average' => $submittedCount > 0 ? round($total / $submittedCount, 2) : null,
                 'submitted_count' => $submittedCount,
                 'subject_count' => $subjectCount,
                 'is_complete' => $subjectCount > 0 && $submittedCount === $subjectCount,
@@ -142,7 +145,7 @@ class MidtermReportService
             ];
         });
 
-        $rows = $this->applyRanking($rows, $subjects->isNotEmpty());
+        $rows = $this->applyRanking($rows);
 
         return [
             'period' => $period->loadMissing('academicYear'),
@@ -242,7 +245,7 @@ class MidtermReportService
         };
     }
 
-    private function applyRanking(Collection $rows, bool $hasSubjects): Collection
+    private function applyRanking(Collection $rows): Collection
     {
         $rows = $rows
             ->sort(function (array $left, array $right): int {
@@ -256,14 +259,16 @@ class MidtermReportService
 
         $lastTotal = null;
         $currentRank = 0;
+        $position = 0;
 
-        return $rows->map(function (array $row, int $index) use (&$lastTotal, &$currentRank, $hasSubjects): array {
-            if (! $hasSubjects) {
+        return $rows->map(function (array $row) use (&$lastTotal, &$currentRank, &$position): array {
+            if (! $row['is_complete']) {
                 return $row;
             }
 
+            $position++;
             if ($lastTotal === null || abs($row['total'] - $lastTotal) > 0.0001) {
-                $currentRank = $index + 1;
+                $currentRank = $position;
                 $lastTotal = $row['total'];
             }
 

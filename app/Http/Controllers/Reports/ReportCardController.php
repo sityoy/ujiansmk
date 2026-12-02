@@ -9,6 +9,7 @@ use App\Models\SchoolClass;
 use App\Models\SchoolProfile;
 use App\Models\Student;
 use App\Models\StudentReportProfile;
+use App\Models\StudentReportPublication;
 use App\Services\Reports\ExamReportGrades;
 use App\Services\Reports\MidtermReportAccess;
 use App\Services\Reports\ReportCardComplements;
@@ -139,6 +140,23 @@ class ReportCardController extends Controller
 
         return response()->view('reports.exam-report.students', [
             'period' => $assessmentPeriod, 'class' => $schoolClass, 'students' => $students, 'search' => $search,
+        ])->header('Cache-Control', 'private, no-store');
+    }
+
+    public function archive(Request $request, AssessmentPeriod $assessmentPeriod, SchoolClass $schoolClass, Student $student): Response
+    {
+        $this->authorizeClass($request, $assessmentPeriod, $schoolClass);
+        abort_unless($student->school_class_id === $schoolClass->id, 404);
+        $user = $request->user();
+        $reports = StudentReportPublication::query()->where('student_id', $student->id)->whereNotNull('published_at')
+            ->when($user->role === UserRole::Teacher, fn (Builder $query) => $query
+                ->whereHas('schoolClass', fn (Builder $class) => $class->where('homeroom_teacher_user_id', $user->id)))
+            ->with('assessmentPeriod')->get()
+            ->sortBy(fn (StudentReportPublication $report) => [$report->assessmentPeriod->starts_on, $report->assessment_period_id]);
+
+        return response()->view('reports.exam-report.archive', [
+            'period' => $assessmentPeriod, 'class' => $schoolClass, 'student' => $student, 'reports' => $reports,
+            'school' => SchoolProfile::query()->first(),
         ])->header('Cache-Control', 'private, no-store');
     }
 
