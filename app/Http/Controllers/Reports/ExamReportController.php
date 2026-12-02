@@ -11,6 +11,7 @@ use App\Models\SchoolClass;
 use App\Models\SchoolProfile;
 use App\Models\Student;
 use App\Services\Reports\ExamReportGrades;
+use App\Services\Reports\ExamReportObjectives;
 use App\Services\Reports\MidtermReportAccess;
 use App\Services\Reports\MidtermReportService;
 use Illuminate\Database\Eloquent\Builder;
@@ -23,7 +24,11 @@ use Illuminate\View\View;
 
 class ExamReportController extends Controller
 {
-    public function __construct(private ExamReportGrades $grades, private MidtermReportAccess $access) {}
+    public function __construct(
+        private ExamReportGrades $grades,
+        private MidtermReportAccess $access,
+        private ExamReportObjectives $objectives,
+    ) {}
 
     public function index(Request $request): View
     {
@@ -55,6 +60,7 @@ class ExamReportController extends Controller
 
         return response()->view('reports.exam-report.show', [
             ...$report, 'subjectOptions' => $subjectOptions, 'subjectId' => $subjectId,
+            'learningObjectives' => $subjectId ? $this->objectives->catalog($report['subjects']->first()) : [],
             'canPrint' => $canPrint, 'canConfigure' => $this->grades->canConfigure($user),
             'entryEnabled' => (bool) $this->grades->controls()->get($assessmentPeriod->type->value),
         ])->header('Cache-Control', 'private, no-store');
@@ -114,9 +120,10 @@ class ExamReportController extends Controller
 
         $data = $request->validate(['learning_objective' => 'required|string|max:12000']);
         DB::transaction(function () use ($request, $assessmentSubject, $data): void {
-            $locked = AssessmentSubject::query()->lockForUpdate()->findOrFail($assessmentSubject->id);
+            $period = AssessmentPeriod::query()->lockForUpdate()->findOrFail($assessmentSubject->assessment_period_id);
+            $locked = AssessmentSubject::query()->where('assessment_period_id', $period->id)->lockForUpdate()->findOrFail($assessmentSubject->id);
             abort_unless($this->access->canManageLearningObjective($request->user(), $locked), 403);
-            $locked->update($data);
+            $this->objectives->save($locked->setRelation('assessmentPeriod', $period), $data['learning_objective']);
         }, 3);
 
         return back()->with('status', 'Tujuan pembelajaran disimpan.');
@@ -128,6 +135,11 @@ class ExamReportController extends Controller
             'action' => 'required|in:adjust,restore',
             'score' => 'exclude_if:action,restore|required|numeric|between:0,100',
             'description' => 'exclude_if:action,restore|nullable|string|max:1500',
+            'competencies_present' => 'exclude_if:action,restore|sometimes|boolean',
+            'optimal_objectives' => 'exclude_if:action,restore|sometimes|list|max:30',
+            'optimal_objectives.*' => ['string', 'distinct', 'regex:/^[a-f0-9]{64}$/'],
+            'support_objectives' => 'exclude_if:action,restore|sometimes|list|max:30',
+            'support_objectives.*' => ['string', 'distinct', 'regex:/^[a-f0-9]{64}$/'],
             'reason' => 'required|string|max:500',
         ]);
         $this->grades->adjust($assessmentSubject, $student, $request->user(), $data);
