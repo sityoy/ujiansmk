@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 #[Fillable([
     'assessment_period_id', 'student_id', 'sick_days', 'excused_days',
-    'unexcused_days', 'notes', 'recorded_by_user_id',
+    'unexcused_days', 'notes', 'co_curricular', 'promotion_note', 'parent_feedback', 'recorded_by_user_id',
 ])]
 class MidtermAttendanceSummary extends Model
 {

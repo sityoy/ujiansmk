@@ -322,7 +322,7 @@ class MidtermReportEntryTest extends TestCase
             ->assertSessionHasNoErrors();
         $this->get($print)->assertOk()->assertSee('Kelompok Umum')->assertSee('86,50')->assertSee('Hasil tindak lanjut');
         $this->actingAs($homeroom)->get(route('reports.exam-report.print', [$period, $class]))
-            ->assertOk()->assertSee($student->full_name)->assertSee('79,00')->assertSee('86,50');
+            ->assertOk()->assertSee($student->full_name)->assertSee('86,50')->assertDontSee('79,00');
         $this->put($edit, $payload)->assertForbidden();
         $this->get(route('reports.exam-report.grade.history', [$subject, $student]))->assertOk()->assertSee('Perbaikan nilai rapor');
 

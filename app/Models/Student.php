@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Facades\Hash;
 
 #[Fillable(['user_id', 'school_class_id', 'student_number', 'nisn', 'card_uid_hash', 'full_name', 'is_active', 'inactive_reason'])]
@@ -88,6 +89,11 @@ class Student extends Model
     public function extracurricularGrades(): HasMany
     {
         return $this->hasMany(ExtracurricularGrade::class);
+    }
+
+    public function reportProfile(): HasOne
+    {
+        return $this->hasOne(StudentReportProfile::class);
     }
 
     public function midtermAttendanceSummaries(): HasMany

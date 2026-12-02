@@ -32,11 +32,11 @@ class StudentSpreadsheetService
     }
 
     /** @return array<int, array<string, string|null>> */
-    public function readTable(UploadedFile $file): array
+    public function readTable(UploadedFile $file, ?int $columnLimit = null): array
     {
         $rows = match (strtolower($file->getClientOriginalExtension())) {
             'csv' => $this->readCsv($file->getRealPath()),
-            'xlsx' => $this->readXlsx($file->getRealPath()),
+            'xlsx' => $this->readXlsx($file->getRealPath(), $columnLimit),
             default => throw new RuntimeException('Format file harus .xlsx atau .csv.'),
         };
 
@@ -140,7 +140,7 @@ class StudentSpreadsheetService
     }
 
     /** @return array<int, array<int, string>> */
-    private function readXlsx(string $path): array
+    private function readXlsx(string $path, ?int $columnLimit): array
     {
         $this->ensureZipAvailable();
 
@@ -179,6 +179,9 @@ class StudentSpreadsheetService
             foreach ($row->xpath('./*[local-name()="c"]') ?: [] as $cell) {
                 $reference = (string) $cell['r'];
                 $columnIndex = $this->columnIndex($reference);
+                if ($columnLimit !== null && $columnIndex >= $columnLimit) {
+                    throw new RuntimeException('File Excel memuat kolom di luar format template.');
+                }
                 $type = (string) $cell['t'];
                 $rawValues = $cell->xpath('./*[local-name()="v"]') ?: [];
                 $rawValue = (string) ($rawValues[0] ?? '');
@@ -242,6 +245,9 @@ class StudentSpreadsheetService
 
         foreach (str_split($letters) as $letter) {
             $index = ($index * 26) + (ord($letter) - 64);
+            if ($index > 16384) {
+                throw new RuntimeException('File Excel memuat kolom di luar batas worksheet.');
+            }
         }
 
         return $index - 1;
@@ -262,68 +268,123 @@ class StudentSpreadsheetService
     /** @param array<int, string> $headers @param array<int, array<int, mixed>> $rows */
     private function createXlsx(array $headers, array $rows, string $sheetName): string
     {
+        return $this->createMultiSheetWorkbook([['name' => $sheetName, 'headers' => $headers, 'rows' => $rows]]);
+    }
+
+    /**
+     * @param  list<array{name: string, headers: list<string>, rows: list<list<mixed>>, caption?: string, widths?: list<int>, frozen_columns?: int}>  $sheets
+     */
+    public function createMultiSheetWorkbook(array $sheets): string
+    {
         $this->ensureZipAvailable();
-
-        $path = tempnam(sys_get_temp_dir(), 'students_');
-        $zip = new ZipArchive;
-
-        if ($path === false || $zip->open($path, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
+        $path = tempnam(sys_get_temp_dir(), 'xlsx_');
+        if ($path === false) {
             throw new RuntimeException('File Excel sementara tidak dapat dibuat.');
         }
 
-        $zip->addFromString('[Content_Types].xml', $this->contentTypesXml());
-        $zip->addFromString('_rels/.rels', $this->rootRelationshipsXml());
-        $zip->addFromString('xl/workbook.xml', $this->workbookXml($sheetName));
-        $zip->addFromString('xl/_rels/workbook.xml.rels', $this->workbookRelationshipsXml());
-        $zip->addFromString('xl/styles.xml', $this->stylesXml());
-        $zip->addFromString('xl/worksheets/sheet1.xml', $this->worksheetXml($headers, $rows));
-        $zip->close();
+        $zip = new ZipArchive;
+        try {
+            if ($zip->open($path, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
+                throw new RuntimeException('File Excel sementara tidak dapat dibuka.');
+            }
+
+            $parts = [
+                '[Content_Types].xml' => $this->contentTypesXml(count($sheets)),
+                '_rels/.rels' => $this->rootRelationshipsXml(),
+                'xl/workbook.xml' => $this->workbookXml($sheets),
+                'xl/_rels/workbook.xml.rels' => $this->workbookRelationshipsXml(count($sheets)),
+                'xl/styles.xml' => $this->stylesXml(),
+            ];
+            foreach ($sheets as $index => $sheet) {
+                $parts['xl/worksheets/sheet'.($index + 1).'.xml'] = $this->worksheetXml($sheet);
+            }
+
+            foreach ($parts as $part => $content) {
+                if (! $zip->addFromString($part, $content)) {
+                    $zip->close();
+                    throw new RuntimeException('Bagian dokumen Excel tidak dapat ditulis.');
+                }
+            }
+            if (! $zip->close()) {
+                throw new RuntimeException('File Excel tidak dapat disimpan.');
+            }
+        } catch (\Throwable $error) {
+            unlink($path);
+            throw $error;
+        }
 
         return $path;
     }
 
-    /** @param array<int, string> $headers @param array<int, array<int, mixed>> $rows */
-    private function worksheetXml(array $headers, array $rows): string
+    private function worksheetXml(array $sheet): string
     {
-        $allRows = [$headers, ...$rows];
+        $caption = $sheet['caption'] ?? null;
+        $headerRow = $caption === null ? 1 : 2;
+        $allRows = $caption === null ? [$sheet['headers'], ...$sheet['rows']] : [[$caption], $sheet['headers'], ...$sheet['rows']];
+        $widths = $sheet['widths'] ?? [16, 16, 32, 28, 18, 14, 18, 14];
+        $lastColumn = $this->columnLetters(count($sheet['headers']));
+        $frozenColumns = $sheet['frozen_columns'] ?? 0;
+        $topLeft = $this->columnLetters($frozenColumns + 1).($headerRow + 1);
         $rowXml = '';
 
-        foreach ($allRows as $rowIndex => $row) {
+        foreach ($allRows as $index => $row) {
+            $rowNumber = $index + 1;
+            $isHeader = $rowNumber === $headerRow;
+            $isCaption = $caption !== null && $rowNumber === 1;
+            $useNumericCells = $caption !== null && ! $isCaption && ! $isHeader;
             $cells = '';
 
             foreach ($row as $columnIndex => $value) {
-                $reference = $this->columnLetters($columnIndex + 1).($rowIndex + 1);
-                $style = $rowIndex === 0 ? ' s="1"' : '';
-                $escaped = htmlspecialchars((string) ($value ?? ''), ENT_XML1 | ENT_QUOTES, 'UTF-8');
-                $cells .= '<c r="'.$reference.'" t="inlineStr"'.$style.'><is><t xml:space="preserve">'.$escaped.'</t></is></c>';
+                $reference = $this->columnLetters($columnIndex + 1).$rowNumber;
+                if ($useNumericCells && (is_int($value) || is_float($value))) {
+                    $cells .= '<c r="'.$reference.'" s="2" t="n"><v>'.(string) $value.'</v></c>';
+                } elseif (! $useNumericCells || $value !== null) {
+                    $style = $isCaption ? ' s="3"' : ($isHeader ? ' s="1"' : '');
+                    $cells .= '<c r="'.$reference.'" t="inlineStr"'.$style.'><is><t xml:space="preserve">'.$this->xmlEscape((string) $value).'</t></is></c>';
+                }
             }
 
-            $rowXml .= '<row r="'.($rowIndex + 1).'">'.$cells.'</row>';
+            $height = $isCaption ? ' ht="28" customHeight="1"' : '';
+            if ($isHeader && $caption !== null) {
+                $lines = 1;
+                foreach ($sheet['headers'] as $columnIndex => $label) {
+                    $lines = max($lines, (int) ceil(mb_strlen($label) / max(4, ($widths[$columnIndex] ?? 18) - 4)));
+                }
+                $height = ' ht="'.max(30, $lines * 16).'" customHeight="1"';
+            }
+            $rowXml .= '<row r="'.$rowNumber.'"'.$height.'>'.$cells.'</row>';
         }
 
-        $lastColumn = $this->columnLetters(count($headers));
-        $lastRow = count($allRows);
+        $pane = '<pane ySplit="'.$headerRow.'"';
+        if ($frozenColumns > 0) {
+            $pane .= ' xSplit="'.$frozenColumns.'"';
+        }
+        $pane .= ' topLeftCell="'.$topLeft.'" activePane="'.($frozenColumns ? 'bottomRight' : 'bottomLeft').'" state="frozen"/>';
 
         return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             .'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
-            .'<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>'
-            .'<cols>'.$this->columnWidthsXml(count($headers)).'</cols>'
+            .'<sheetViews><sheetView workbookViewId="0">'.$pane.'</sheetView></sheetViews>'
+            .'<cols>'.$this->columnWidthsXml(count($sheet['headers']), $widths).'</cols>'
             .'<sheetData>'.$rowXml.'</sheetData>'
-            .'<autoFilter ref="A1:'.$lastColumn.$lastRow.'"/>'
+            .'<autoFilter ref="A'.$headerRow.':'.$lastColumn.count($allRows).'"/>'
+            .($caption === null ? '' : '<mergeCells count="1"><mergeCell ref="A1:'.$lastColumn.'1"/></mergeCells>')
             .'</worksheet>';
     }
 
-    private function columnWidthsXml(int $count): string
+    private function columnWidthsXml(int $count, array $widths): string
     {
-        $widths = [16, 16, 32, 28, 18, 14, 18, 14];
         $xml = '';
-
         for ($index = 1; $index <= $count; $index++) {
             $width = $widths[$index - 1] ?? 18;
             $xml .= '<col min="'.$index.'" max="'.$index.'" width="'.$width.'" customWidth="1"/>';
         }
 
         return $xml;
+    }
+
+    private function xmlEscape(string $value): string
+    {
+        return htmlspecialchars($value, ENT_XML1 | ENT_QUOTES | ENT_SUBSTITUTE | ENT_DISALLOWED, 'UTF-8');
     }
 
     private function columnLetters(int $index): string
@@ -339,14 +400,19 @@ class StudentSpreadsheetService
         return $letters;
     }
 
-    private function contentTypesXml(): string
+    private function contentTypesXml(int $sheetCount): string
     {
+        $worksheets = '';
+        for ($index = 1; $index <= $sheetCount; $index++) {
+            $worksheets .= '<Override PartName="/xl/worksheets/sheet'.$index.'.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>';
+        }
+
         return '<?xml version="1.0" encoding="UTF-8"?>'
             .'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
             .'<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
             .'<Default Extension="xml" ContentType="application/xml"/>'
             .'<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
-            .'<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+            .$worksheets
             .'<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
             .'</Types>';
     }
@@ -359,22 +425,31 @@ class StudentSpreadsheetService
             .'</Relationships>';
     }
 
-    private function workbookXml(string $sheetName): string
+    private function workbookXml(array $sheets): string
     {
-        $name = htmlspecialchars($sheetName, ENT_XML1 | ENT_QUOTES, 'UTF-8');
+        $sheetXml = '';
+        foreach ($sheets as $index => $sheet) {
+            $id = $index + 1;
+            $sheetXml .= '<sheet name="'.$this->xmlEscape($sheet['name']).'" sheetId="'.$id.'" r:id="rId'.$id.'"/>';
+        }
 
         return '<?xml version="1.0" encoding="UTF-8"?>'
             .'<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
-            .'<sheets><sheet name="'.$name.'" sheetId="1" r:id="rId1"/></sheets>'
+            .'<sheets>'.$sheetXml.'</sheets>'
             .'</workbook>';
     }
 
-    private function workbookRelationshipsXml(): string
+    private function workbookRelationshipsXml(int $sheetCount): string
     {
+        $relationships = '';
+        for ($index = 1; $index <= $sheetCount; $index++) {
+            $relationships .= '<Relationship Id="rId'.$index.'" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet'.$index.'.xml"/>';
+        }
+
         return '<?xml version="1.0" encoding="UTF-8"?>'
             .'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
-            .'<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
-            .'<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+            .$relationships
+            .'<Relationship Id="rId'.($sheetCount + 1).'" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
             .'</Relationships>';
     }
 
@@ -382,11 +457,11 @@ class StudentSpreadsheetService
     {
         return '<?xml version="1.0" encoding="UTF-8"?>'
             .'<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
-            .'<fonts count="2"><font><sz val="11"/><name val="Aptos"/></font><font><b/><color rgb="FFFFFFFF"/><sz val="11"/><name val="Aptos"/></font></fonts>'
+            .'<fonts count="3"><font><sz val="11"/><name val="Aptos"/></font><font><b/><color rgb="FFFFFFFF"/><sz val="11"/><name val="Aptos"/></font><font><b/><color rgb="FF17364B"/><sz val="14"/><name val="Aptos"/></font></fonts>'
             .'<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF0891B2"/><bgColor indexed="64"/></patternFill></fill></fills>'
             .'<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
             .'<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
-            .'<cellXfs count="2"><xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="49" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyNumberFormat="1"><alignment vertical="center"/></xf></cellXfs>'
+            .'<cellXfs count="4"><xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="49" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyNumberFormat="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs>'
             .'<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
             .'</styleSheet>';
     }

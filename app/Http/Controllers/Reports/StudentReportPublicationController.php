@@ -11,6 +11,7 @@ use App\Models\StudentReportPublication;
 use App\Services\Reports\ExamReportGrades;
 use App\Services\Reports\MidtermReportAccess;
 use App\Services\Reports\ReportCardComplements;
+use App\Services\Reports\ReportCardDocument;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -53,26 +54,9 @@ class StudentReportPublicationController extends Controller
                 throw ValidationException::withMessages(['visible' => 'Lengkapi nilai semua mata pelajaran sebelum menerbitkan rapor '.$student->full_name.'.']);
             }
             $school = SchoolProfile::query()->first();
-            $snapshot = [
-                'name' => $student->full_name,
-                'student_number' => $student->student_number,
-                'nisn' => $student->nisn,
-                'class' => $class->name,
-                'homeroom' => $class->homeroomTeacher?->name,
-                'period' => $period->name,
-                'type' => $period->type->label(),
-                'year' => $period->academicYear->name,
-                'place' => $period->report_place ?: ($school?->city ?: 'Jakarta'),
-                'date' => ($period->report_date ?? now())->locale('id')->translatedFormat('d F Y'),
-                'average' => $row['average'],
-                'subjects' => $report['subjects']->map(fn ($subject) => [
-                    'name' => $subject->subject->name,
-                    'group' => $subject->report_group ?: 'Umum',
-                    'score' => $row['grades'][$subject->id]['final'],
-                    'description' => $row['grades'][$subject->id]['competency_description'],
-                ])->all(),
-                ...$complements->forStudents($period, collect([$student->id]))->get($student->id),
-            ];
+            $snapshot = ReportCardDocument::make(
+                $period, $class, $school, $report['subjects'], $row, $complements->forStudents($period, collect([$student->id]))->get($student->id),
+            );
             StudentReportPublication::query()->updateOrCreate($key, [
                 'school_class_id' => $class->id,
                 'snapshot' => $snapshot,
@@ -94,13 +78,19 @@ class StudentReportPublicationController extends Controller
 
     public function show(Request $request, int $publication): Response
     {
-        $report = $this->visibleToStudent($request)->findOrFail($publication)->snapshot;
+        $published = $this->visibleToStudent($request)->with(['assessmentPeriod', 'schoolClass'])->findOrFail($publication);
+        $report = $published->snapshot + [
+            'semester' => $published->assessmentPeriod->semester === \App\Enums\Semester::Odd ? 'Ganjil' : 'Genap',
+            'phase' => ReportCardDocument::phase((int) $published->schoolClass->grade_level),
+        ];
         $school = SchoolProfile::query()->first();
 
         return response()->view('reports.student.show', [
             'report' => $report,
             'school' => $school,
-            'letterhead' => SchoolProfile::letterheadData($school),
+            'letterhead' => ReportCardDocument::letterhead($school),
+            'schoolLogo' => SchoolProfile::logoUrl($school),
+            'footers' => [ReportCardDocument::printFooter($report['class'], $report['name'], $report['student_number'])],
         ])->header('Cache-Control', 'private, no-store');
     }
 

@@ -36,6 +36,9 @@ class ReportCardComplements
         return $studentIds->mapWithKeys(fn (int $id) => [$id => [
             'attendance' => $attendance->get($id)?->only(['sick_days', 'excused_days', 'unexcused_days', 'notes']),
             'activities' => $byStudent[$id] ?? [],
+            'co_curricular' => $attendance->get($id)?->co_curricular,
+            'promotion_note' => $attendance->get($id)?->promotion_note,
+            'parent_feedback' => $attendance->get($id)?->parent_feedback,
         ]]);
     }
 }

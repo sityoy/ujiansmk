@@ -14,6 +14,11 @@ class StudentReportPublication extends Model
         return ['snapshot' => 'array', 'published_at' => 'datetime'];
     }
 
+    public function schoolClass(): BelongsTo
+    {
+        return $this->belongsTo(SchoolClass::class);
+    }
+
     public function assessmentPeriod(): BelongsTo
     {
         return $this->belongsTo(AssessmentPeriod::class);

@@ -3,26 +3,29 @@
 namespace App\Http\Controllers\Reports;
 
 use App\Enums\AssessmentType;
+use App\Enums\Semester;
 use App\Enums\UserRole;
 use App\Http\Controllers\Controller;
 use App\Models\AssessmentPeriod;
 use App\Models\AssessmentSubject;
 use App\Models\AcademicYear;
 use App\Models\SchoolClass;
-use App\Models\SchoolProfile;
 use App\Models\Student;
 use App\Services\Reports\ExamReportGrades;
 use App\Services\Reports\ExamReportObjectives;
 use App\Services\Reports\MidtermReportAccess;
 use App\Services\Reports\MidtermReportService;
-use App\Services\Reports\ReportCardComplements;
+use App\Services\Students\StudentSpreadsheetService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
-use Illuminate\View\View;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Throwable;
+use ZipArchive;
 
 class ExamReportController extends Controller
 {
@@ -32,60 +35,109 @@ class ExamReportController extends Controller
         private ExamReportObjectives $objectives,
     ) {}
 
-    public function index(Request $request): View
+    public function index(Request $request): Response
     {
+        $user = $request->user();
+        $teacher = $user->role === UserRole::Teacher;
+        $subjects = ! $teacher || AssessmentSubject::query()->where('teacher_user_id', $user->id)->exists();
+        $homeroom = ! $teacher || $user->homeroomClasses()->exists();
+        $coach = $teacher && $user->coachedExtracurriculars()->exists();
+        $sections = array_filter([
+            'overview' => 'Ringkasan',
+            'objectives' => $subjects ? 'Tujuan Pembelajaran' : null,
+            'entry' => $subjects ? 'Input Nilai' : null,
+            'saved' => $subjects || $homeroom ? 'Nilai Tersimpan' : null,
+            'status' => $subjects || $homeroom ? 'Cek Penilaian' : null,
+            'activities' => $coach || $homeroom ? ($homeroom ? 'Kelengkapan & Ekskul' : 'Nilai Ekskul') : null,
+            'print' => $homeroom ? 'Cetak Nilai' : null,
+            'ledger' => $homeroom ? 'Leger Rapor' : null,
+            'complement' => $homeroom ? 'Pelengkap Rapor' : null,
+            'profiles' => $homeroom ? 'Data Siswa' : null,
+        ]);
+
         $filters = $request->validate([
             'type' => ['nullable', Rule::enum(AssessmentType::class)],
             'academic_year_id' => ['nullable', 'integer', 'exists:academic_years,id'],
+            'semester' => ['nullable', Rule::enum(Semester::class)],
+            'section' => ['nullable', Rule::in(array_keys($sections))],
         ]);
+        $section = $filters['section'] ?? 'overview';
         $type = $filters['type'] ?? AssessmentType::ASAS->value;
         $year = (int) ($filters['academic_year_id'] ?? 0);
-        $user = $request->user();
-        $scope = fn (Builder $query) => $query->when($user->role === UserRole::Teacher, fn (Builder $subjects) => $subjects
-            ->where(fn (Builder $allowed) => $allowed->where('teacher_user_id', $user->id)
-                ->orWhereHas('schoolClass', fn (Builder $class) => $class->where('homeroom_teacher_user_id', $user->id))
-                ->orWhereHas('schoolClass.students.extracurriculars', fn (Builder $activity) => $activity
-                    ->where('coach_user_id', $user->id)->whereColumn('extracurriculars.academic_year_id', 'school_classes.academic_year_id'))));
-        $periods = AssessmentPeriod::query()->where('type', $type)
-            ->when($year, fn (Builder $query) => $query->where('academic_year_id', $year))
-            ->whereHas('assessmentSubjects', $scope)
-            ->with(['academicYear', 'assessmentSubjects' => fn ($query) => $scope($query->getQuery())->with('schoolClass')])
-            ->orderByDesc('starts_on')->paginateForDisplay()->withQueryString();
+        $semester = $filters['semester'] ?? '';
+        $ownClass = fn (Builder $class) => $class->where('homeroom_teacher_user_id', $user->id);
+        $activities = fn (Builder $activity) => $activity->where('coach_user_id', $user->id)
+            ->whereColumn('extracurriculars.academic_year_id', 'school_classes.academic_year_id');
+        $classForCoach = fn (Builder $students) => $students->whereHas('extracurriculars', $activities);
+        $withCoachFlag = fn ($class) => $class->withExists(['students as has_coached_students' => $classForCoach]);
+        $useYearClasses = in_array($section, ['profiles', 'complement', 'activities'], true);
 
-        return view('reports.exam-report.index', [
+        $query = AssessmentPeriod::query()->where('type', $type)
+            ->when($year, fn (Builder $periods) => $periods->where('academic_year_id', $year))
+            ->when($semester !== '', fn (Builder $periods) => $periods->where('semester', $semester));
+
+        if ($useYearClasses) {
+            $scope = fn (Builder $classes) => $classes->when($teacher, fn (Builder $classes) => $classes->where(
+                fn (Builder $allowed) => $ownClass($allowed)->when($section === 'activities', fn (Builder $allowed) =>
+                    $allowed->orWhereHas('students', $classForCoach)),
+            ));
+            $query->whereHas('academicYear.classes', $scope)->with(['academicYear.classes' => fn ($classes) => $scope($classes->getQuery())]);
+        } else {
+            $scope = fn (Builder $components) => $components->when($teacher, fn (Builder $components) => match ($section) {
+                'objectives', 'entry' => $components->where('teacher_user_id', $user->id),
+                'print', 'ledger' => $components->whereHas('schoolClass', $ownClass),
+                default => $components->where(fn (Builder $allowed) => $allowed->where('teacher_user_id', $user->id)
+                    ->orWhereHas('schoolClass', $ownClass)
+                    ->when($section === 'overview', fn (Builder $allowed) => $allowed->orWhereHas('schoolClass.students', $classForCoach))),
+            });
+            $query->whereHas('assessmentSubjects', $scope)->with([
+                'academicYear',
+                'assessmentSubjects' => fn ($components) => $scope($components->getQuery())->with(['schoolClass' => $withCoachFlag]),
+            ]);
+        }
+
+        $periods = $query->orderByDesc('starts_on')->orderByDesc('id')->paginateForDisplay()->withQueryString();
+
+        return response()->view('reports.exam-report.index', [
             'periods' => $periods, 'type' => $type, 'types' => AssessmentType::cases(), 'controls' => $this->grades->controls(),
-            'years' => AcademicYear::query()->orderByDesc('name')->get(['id', 'name']), 'year' => $year,
-        ]);
+            'years' => AcademicYear::query()->orderByDesc('name')->get(['id', 'name']), 'year' => $year, 'semester' => $semester,
+            'section' => $section, 'sections' => $sections, 'useYearClasses' => $useYearClasses,
+        ])->header('Cache-Control', 'private, no-store');
     }
 
     public function show(Request $request, AssessmentPeriod $assessmentPeriod, SchoolClass $schoolClass): Response
     {
         $user = $request->user();
+        $input = $request->validate([
+            'component' => 'nullable|integer|min:1',
+            'section' => 'nullable|in:overview,entry,objectives,saved,status',
+            'q' => 'nullable|string|max:100',
+        ]);
+        $section = $input['section'] ?? 'overview';
         $canPrint = $this->access->canPrint($user, $schoolClass);
-        $teacherId = $canPrint ? null : $user->id;
-        $subjectId = $request->validate(['component' => 'nullable|integer|min:1'])['component'] ?? null;
-        $report = $this->grades->build($assessmentPeriod, $schoolClass, $teacherId, $subjectId);
+        $teacherId = (! $canPrint || ($user->role === UserRole::Teacher && in_array($section, ['entry', 'objectives'], true)))
+            ? $user->id : null;
         $subjectOptions = $assessmentPeriod->assessmentSubjects()->where('school_class_id', $schoolClass->id)
             ->when($teacherId, fn ($subjects) => $subjects->where('teacher_user_id', $teacherId))
             ->with('subject')->get()->sortBy('subject.name');
+        $subjectId = isset($input['component']) ? (int) $input['component'] : null;
+        if (in_array($section, ['entry', 'objectives'], true)) {
+            $subjectId ??= $subjectOptions->first()?->id;
+        }
+
+        $report = $this->grades->build($assessmentPeriod, $schoolClass, $teacherId, $subjectId);
+        $search = $input['q'] ?? '';
+        if ($search !== '') {
+            $report['rows'] = $report['rows']->filter(fn (array $row) => collect(
+                $row['student']->only(['full_name', 'student_number', 'nisn']),
+            )->contains(fn ($value) => str_contains(mb_strtolower((string) $value), mb_strtolower($search))));
+        }
 
         return response()->view('reports.exam-report.show', [
-            ...$report, 'subjectOptions' => $subjectOptions, 'subjectId' => $subjectId,
+            ...$report, 'subjectOptions' => $subjectOptions, 'subjectId' => $subjectId, 'section' => $section, 'search' => $search,
             'learningObjectives' => $subjectId ? $this->objectives->catalog($report['subjects']->first()) : [],
             'canPrint' => $canPrint, 'canConfigure' => $this->grades->canConfigure($user),
             'entryEnabled' => (bool) $this->grades->controls()->get($assessmentPeriod->type->value),
-        ])->header('Cache-Control', 'private, no-store');
-    }
-
-    public function print(Request $request, AssessmentPeriod $assessmentPeriod, SchoolClass $schoolClass, ReportCardComplements $complements, ?Student $student = null): Response
-    {
-        abort_unless($this->access->canPrint($request->user(), $schoolClass), 403);
-        $report = $this->grades->build($assessmentPeriod, $schoolClass, studentId: $student?->id);
-        $school = SchoolProfile::query()->first();
-
-        return response()->view('reports.exam-report.print', [
-            ...$report, 'school' => $school, 'letterhead' => SchoolProfile::letterheadData($school),
-            'complements' => $complements->forStudents($assessmentPeriod, $report['rows']->pluck('student.id')),
         ])->header('Cache-Control', 'private, no-store');
     }
 
@@ -124,21 +176,84 @@ class ExamReportController extends Controller
         AssessmentSubject $assessmentSubject,
         MidtermReportEntryController $ats,
         MidtermReportService $reports,
+        StudentSpreadsheetService $spreadsheets,
     ): RedirectResponse {
         abort_unless($this->access->canManageLearningObjective($request->user(), $assessmentSubject), 403);
-        if ($assessmentSubject->assessmentPeriod->type === AssessmentType::ATS) {
+        $isAts = $assessmentSubject->assessmentPeriod->type === AssessmentType::ATS;
+        $limit = $isAts ? 4000 : 12000;
+        $data = $request->validate([
+            'learning_objective' => ['required_without:tp_file', 'nullable', 'string', 'max:'.$limit],
+            'tp_file' => ['nullable', 'file', 'mimes:xlsx,csv', 'extensions:xlsx,csv', 'max:512'],
+        ]);
+        $objective = isset($data['tp_file'])
+            ? $this->importObjectives($request, $spreadsheets, $limit)
+            : $data['learning_objective'];
+
+        if ($isAts) {
+            $request->merge(['learning_objective' => $objective]);
+
             return $ats->updateLearningObjective($request, $assessmentSubject, $this->access, $reports);
         }
 
-        $data = $request->validate(['learning_objective' => 'required|string|max:12000']);
-        DB::transaction(function () use ($request, $assessmentSubject, $data): void {
+        DB::transaction(function () use ($request, $assessmentSubject, $objective): void {
             $period = AssessmentPeriod::query()->lockForUpdate()->findOrFail($assessmentSubject->assessment_period_id);
             $locked = AssessmentSubject::query()->where('assessment_period_id', $period->id)->lockForUpdate()->findOrFail($assessmentSubject->id);
             abort_unless($this->access->canManageLearningObjective($request->user(), $locked), 403);
-            $this->objectives->save($locked->setRelation('assessmentPeriod', $period), $data['learning_objective']);
+            $this->objectives->save($locked->setRelation('assessmentPeriod', $period), $objective);
         }, 3);
 
         return back()->with('status', 'Tujuan pembelajaran disimpan.');
+    }
+
+    public function objectiveTemplate(Request $request, AssessmentSubject $assessmentSubject, StudentSpreadsheetService $spreadsheets): BinaryFileResponse
+    {
+        abort_unless($this->access->canManageLearningObjective($request->user(), $assessmentSubject), 403);
+        $path = $spreadsheets->createMultiSheetWorkbook([[
+            'name' => 'Tujuan Pembelajaran', 'headers' => ['Tujuan Pembelajaran'], 'rows' => [], 'widths' => [75],
+        ]]);
+
+        return response()->download($path, 'template-tujuan-pembelajaran.xlsx', [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        ])->deleteFileAfterSend();
+    }
+
+    private function importObjectives(Request $request, StudentSpreadsheetService $spreadsheets, int $limit): string
+    {
+        $file = $request->file('tp_file');
+        $invalid = fn () => ValidationException::withMessages([
+            'tp_file' => 'File belum bisa dibaca. Gunakan template dengan kolom Tujuan Pembelajaran dan satu TP per baris.',
+        ]);
+        if (strtolower($file->getClientOriginalExtension()) === 'xlsx') {
+            // The workbook reader expands XML into memory. Bound the expanded size for TP imports.
+            $zip = new ZipArchive;
+            if ($zip->open($file->getRealPath(), ZipArchive::RDONLY) !== true) {
+                throw $invalid();
+            }
+            try {
+                $bytes = 0;
+                for ($index = 0; $index < $zip->numFiles; $index++) {
+                    $bytes += $zip->statIndex($index)['size'] ?? 0;
+                    if ($bytes > 4 * 1024 * 1024) {
+                        throw $invalid();
+                    }
+                }
+            } finally {
+                $zip->close();
+            }
+        }
+
+        try {
+            $rows = $spreadsheets->readTable($file, columnLimit: 12);
+        } catch (Throwable) {
+            throw $invalid();
+        }
+        $objective = collect($rows)->pluck('tujuan_pembelajaran')->filter(fn ($value) => filled($value))
+            ->uniqueStrict()->implode("\n");
+        if ($objective === '' || mb_strlen($objective) > $limit) {
+            throw ValidationException::withMessages(['tp_file' => 'Isi daftar TP pada template dengan panjang total maksimal '.$limit.' karakter.']);
+        }
+
+        return $objective;
     }
 
     public function updateGrade(Request $request, AssessmentSubject $assessmentSubject, Student $student): RedirectResponse

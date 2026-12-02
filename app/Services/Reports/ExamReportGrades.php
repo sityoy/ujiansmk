@@ -34,7 +34,7 @@ class ExamReportGrades
         }
     }
 
-    public function build(AssessmentPeriod $period, SchoolClass $class, ?int $teacherId = null, ?int $subjectId = null, ?int $studentId = null): array
+    public function build(AssessmentPeriod $period, SchoolClass $class, ?int $teacherId = null, ?int $subjectId = null, ?int $studentId = null, bool $includeInactive = false): array
     {
         abort_unless($period->academic_year_id === $class->academic_year_id, 404);
         $subjects = $period->assessmentSubjects()->where('school_class_id', $class->id)
@@ -46,7 +46,8 @@ class ExamReportGrades
             ->values();
         abort_if($subjects->isEmpty(), 404);
 
-        $students = Student::query()->where('school_class_id', $class->id)->where('is_active', true)
+        $students = Student::query()->where('school_class_id', $class->id)
+            ->when(! $includeInactive, fn (Builder $query) => $query->where('is_active', true))
             ->when($studentId, fn (Builder $query) => $query->whereKey($studentId))
             ->orderBy('full_name')->orderBy('id')->get();
         abort_if($studentId && $students->isEmpty(), 404);
