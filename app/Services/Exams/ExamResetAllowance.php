@@ -10,7 +10,12 @@ use Illuminate\Validation\ValidationException;
 
 class ExamResetAllowance
 {
-    public const LIMIT = 3;
+    public function __construct(private ExamSecuritySettings $settings) {}
+
+    public function limit(): int
+    {
+        return $this->settings->resetLimit();
+    }
 
     // The caller must hold the owner's row lock within the same transaction.
     public function consume(ExamAssignment|TrialAttempt $owner, User $actor, bool $resume = false): int
@@ -20,9 +25,12 @@ class ExamResetAllowance
             $roles[] = UserRole::Proctor;
         }
         abort_unless(in_array($actor->role, $roles, true), 403);
-        if ($owner->security_reset_count >= self::LIMIT) {
+        $limit = $this->limit();
+        if ($owner->security_reset_count >= $limit) {
             throw ValidationException::withMessages([
-                'security' => 'Batas maksimal '.self::LIMIT.' kali reset atau izin lanjut untuk peserta pada ujian ini sudah digunakan. Jatah berlaku bersama untuk seluruh petugas.',
+                'security' => $limit === 0
+                    ? 'Jatah reset dan izin lanjut sedang dinonaktifkan.'
+                    : 'Batas maksimal '.$limit.' kali reset atau izin lanjut untuk peserta pada ujian ini sudah digunakan. Jatah berlaku bersama untuk seluruh petugas.',
             ]);
         }
         $owner->forceFill(['security_reset_count' => $owner->security_reset_count + 1])->save();

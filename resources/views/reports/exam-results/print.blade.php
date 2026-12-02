@@ -10,8 +10,7 @@
         body { margin: 0 auto; max-width: 1600px; padding: 0 16px; font: 12px/1.45 Arial, sans-serif; color: #0f172a; }
         .toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; margin-bottom: 12px; color: white; background: #0f172a; }
         .toolbar button { border: 0; border-radius: 6px; padding: 8px 14px; background: #34d399; font-weight: 700; cursor: pointer; }
-        .results-section { padding-top: 12px; }
-        .results-section + .results-section { margin-top: 16px; }
+        .results-heading { padding-top: 12px; }
         .letterhead { width: 100%; max-height: 30mm; object-fit: contain; margin-bottom: 5mm; }
         h1 { margin: 0; text-align: center; font-size: 16px; }
         .meta { margin: 4mm 0; display: grid; grid-template-columns: 30mm 1fr 30mm 1fr; gap: 2mm; }
@@ -29,9 +28,18 @@
         .pending { display: block; }
         .name { text-align: left; }
         tr { break-inside: avoid; }
-        .signature { width: 60mm; margin: 7mm 0 0 auto; text-align: center; line-height: 1.5; }
+        .signature { width: 60mm; margin: 7mm 0 0 auto; text-align: center; line-height: 1.5; break-inside: avoid; }
         .print-results { display: none; font-size: 11px; }
         .document-export .print-results { display: block; }
+        .print-results table { overflow-wrap: anywhere; }
+        .print-results thead { display: table-header-group; }
+        .print-results .print-identity { width: 26%; }
+        .print-results .print-subject { width: 22%; }
+        .print-results .print-average { width: 9%; }
+        .print-results .print-rank { width: 7%; }
+        .print-results tr.student-start td { border-top: 1.5px solid #64748b; }
+        .print-results tr.student-alt td:not(.final-score) { background: #f8fafc; }
+        .print-results small { display: block; color: #475569; }
         .screen-results { --student-name-width: 11rem; }
         .screen-results h1 { text-align: left; }
         .screen-results p { margin: 4px 0 8px; }
@@ -62,7 +70,6 @@
             body { padding: 0; }
             .toolbar, .screen-results { display: none; }
             .print-results { display: block; }
-            .results-section + .results-section { break-before: page; margin-top: 0; }
         }
     </style>
 </head>
@@ -79,9 +86,8 @@
         </div>
     </main>
 
-    <div class="print-results report-sheet" data-print-content>
-    @foreach ($subjectPages as $subjectPage)
-        <section class="results-section" data-print-break>
+    <div class="print-results report-sheet" data-print-content data-print-table-pages>
+        <header class="results-heading" data-print-block>
             @if ($letterheadData && ! $school?->logo_path)
                 <img src="{{ $letterheadData }}" alt="Kop sekolah" class="letterhead">
             @else
@@ -94,13 +100,11 @@
                 <strong>Tahun Ajaran</strong><span>: {{ $period->academicYear->name }}</span>
                 <strong>Jenis Asesmen</strong><span>: {{ $period->type->label() }}</span>
             </div>
-            @if (count($subjectPages) > 1)
-                <p>Kelompok mata pelajaran {{ $loop->iteration }} dari {{ $loop->count }}</p>
-            @endif
-            <p class="note">Rata-rata dihitung dari Nilai Akhir mapel yang selesai. Peringkat tersedia setelah nilai semua mapel lengkap.</p>
-            @include('reports.exam-results.table', ['groups' => $subjectPage, 'compact' => false])
-        </section>
-    @endforeach
+            <p class="note">Seluruh mata pelajaran disusun berurutan per peserta. Rata-rata memakai nilai akhir yang tersedia. Peringkat muncul setelah nilai semua mapel lengkap.</p>
+        </header>
+        <div>
+            @include('reports.exam-results.print-table')
+        </div>
     <div class="signature" data-print-block>
         <div>{{ $school?->city ?: 'Jakarta' }}, {{ $period->ends_on->translatedFormat('d F Y') }}</div>
         <div>Wali Kelas</div><br><br><br>

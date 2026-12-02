@@ -914,6 +914,16 @@ class TrialExamFlowTest extends TestCase
         $this->assertSame(3, $attempt->securityIncidents()->where('category', 'supervisor_reset')->count());
         $this->assertSame($deadline, app(TrialExamAttemptService::class)->deadline($attempt->fresh())->toIso8601String());
         $this->assertSame(1, $attempt->answers()->count());
+
+        $settingsUrl = route('operations.security-settings.update');
+        $this->put($settingsUrl, ['violation_limit' => 3, 'reset_limit' => 0])->assertSessionHasNoErrors();
+        $this->getJson(route('tryouts.progress', $trial))->assertOk()
+            ->assertJsonPath('reset_limit', 0)->assertJsonPath('participants.'.$attempt->student_id.'.restart_url', null);
+        $this->put($settingsUrl, ['violation_limit' => 3, 'reset_limit' => 5])->assertSessionHasNoErrors();
+        $this->get(route('tryouts.participants', $trial))->assertOk()->assertSee('Sisa jatah reset 2');
+        $this->post(route('tryouts.attempts.reset-violations', [$trial, $attempt]), ['reason' => 'Jatah dinaikkan oleh panitia.'])
+            ->assertSessionHasNoErrors();
+        $this->assertSame(4, $attempt->fresh()->security_reset_count);
     }
 
     public function test_trial_teacher_sees_incident_history_for_their_classes_and_cannot_reset(): void

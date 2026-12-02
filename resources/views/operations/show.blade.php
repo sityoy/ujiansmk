@@ -103,8 +103,8 @@
                                 @endif
                             </td>
                             <td class="min-w-72 px-5 py-4 text-slate-300">
-                                <p data-reset-used class="mb-2 text-xs text-amber-200">Pemulihan terpakai {{ $assignment->security_reset_count }}/{{ \App\Services\Exams\ExamResetAllowance::LIMIT }} · jatah bersama seluruh petugas</p>
-                                @if ($assignment->security_reset_count >= \App\Services\Exams\ExamResetAllowance::LIMIT)<p class="mb-2 text-xs text-rose-300">Batas reset atau izin lanjut tercapai.</p>@endif
+                                <p data-reset-used class="mb-2 text-xs text-amber-200">Pemulihan terpakai {{ $assignment->security_reset_count }}/{{ $resetLimit }} · Sisa jatah reset {{ max(0, $resetLimit - $assignment->security_reset_count) }}</p>
+                                @if ($assignment->security_reset_count >= $resetLimit)<p class="mb-2 text-xs text-rose-300">Batas reset atau izin lanjut tercapai.</p>@endif
                                 <p data-progress-violations>{{ $attempt?->violation_count ?? 0 }}{{ $attempt?->security_enabled ? '/'. $attempt->violation_limit : '' }}</p>
                                 @if ($attempt)
                                     <x-exam-incident-history :incidents="$attempt->securityIncidents" />
@@ -117,21 +117,21 @@
                                             </label>
                                             <select name="action" required aria-label="Keputusan pengawas" class="w-full rounded-lg border border-white/20 bg-slate-950 p-2 text-xs">
                                                 <option value="">Pilih keputusan</option>
-                                                <option value="resume" @disabled($assignment->security_reset_count >= \App\Services\Exams\ExamResetAllowance::LIMIT)>Izinkan lanjut tanpa reset</option>
+                                                <option value="resume" @disabled($assignment->security_reset_count >= $resetLimit)>Izinkan lanjut tanpa reset</option>
                                                 <option value="submit">Akhiri dan kumpulkan jawaban</option>
                                             </select>
                                             <p class="text-xs leading-5 text-slate-400">Jika diizinkan lanjut, hitungan pelanggaran saat ini tetap tercatat.</p>
                                             <button class="rounded-lg bg-amber-400 px-3 py-2 text-xs font-semibold text-slate-950">Simpan keputusan</button>
                                         </form>
                                     @endif
-                                    @if ($assignment->security_reset_count < \App\Services\Exams\ExamResetAllowance::LIMIT
+                                    @if ($assignment->security_reset_count < $resetLimit
                                         && $attempt->security_enabled && $attempt->status === \App\Enums\AttemptStatus::InProgress
                                         && \App\Services\Exams\ExamSecurityService::canResetCount($attempt->violation_count, $attempt->security_locked_at !== null, $attempt->violation_limit)
                                         && in_array(auth()->user()->role->value, ['super_admin', 'committee', 'principal'], true)
                                         && ! app(\App\Services\Exams\ExamAttemptService::class)->isExpired($attempt->setRelation('assignment', $assignment)))
                                         @include('operations.reset-violations-form', ['resetAttempt' => $attempt])
                                     @endif
-                                    @if ($assignment->security_reset_count < \App\Services\Exams\ExamResetAllowance::LIMIT && in_array(auth()->user()->role->value, ['super_admin', 'committee', 'principal'], true) && $assignment->examSession->status->value !== 'closed' && now()->lt($assignment->examSession->ends_at))
+                                    @if ($assignment->security_reset_count < $resetLimit && in_array(auth()->user()->role->value, ['super_admin', 'committee', 'principal'], true) && $assignment->examSession->status->value !== 'closed' && now()->lt($assignment->examSession->ends_at))
                                         <details class="mt-3 border-t border-white/10 pt-3">
                                             <summary class="cursor-pointer text-xs font-semibold text-rose-300">Reset dan ulang pada peserta ini</summary>
                                             <form method="POST" action="{{ route('operations.assignments.reset-attempt', $assignment) }}" class="mt-3 space-y-2" onsubmit="return confirm('Reset ujian peserta ini agar bisa mengulang dari awal? Jawaban dan nilai percobaan aktif akan dikeluarkan dari sesi.')">
@@ -216,7 +216,7 @@
                             const violations = row.querySelector('[data-progress-violations]');
                             if (violations) violations.textContent = participant.violations + (participant.security_enabled ? '/' + participant.violation_limit : '');
                             const resets = row.querySelector('[data-reset-used]');
-                            if (resets) resets.textContent = 'Pemulihan terpakai ' + participant.reset_used + '/' + @json(\App\Services\Exams\ExamResetAllowance::LIMIT) + ' · jatah bersama seluruh petugas';
+                            if (resets) resets.textContent = 'Pemulihan terpakai ' + participant.reset_used + '/' + data.reset_limit + ' · Sisa jatah reset ' + Math.max(0, data.reset_limit - participant.reset_used);
                             if (answered) answered.textContent = participant.answered;
                             const progressLabel = row.querySelector('[data-progress-label]');
                             if (progressLabel) progressLabel.setAttribute('aria-label', participant.answered + ' / ' + progressLabel.dataset.progressTotal + ' jawaban');

@@ -172,7 +172,7 @@ class ExamOperationsController extends Controller
         ]);
 
         $attempt = $assignment->attempt;
-        $canUseReset = $attempt && $assignment->security_reset_count < ExamResetAllowance::LIMIT
+        $canUseReset = $attempt && $assignment->security_reset_count < app(ExamResetAllowance::class)->limit()
             && in_array($request->user()->role, [UserRole::SuperAdmin, UserRole::Committee, UserRole::Principal], true);
 
         return response()->view('operations.activity-history', [
@@ -319,6 +319,7 @@ class ExamOperationsController extends Controller
             ->orderBy('id')->paginateForDisplay()->withQueryString();
 
         return view('operations.show', [
+            'resetLimit' => app(ExamResetAllowance::class)->limit(),
             'scheduleNavigator' => $this->scheduleNavigator($request, $examSession, $filters),
             'sessionLive' => $statuses->contains(fn (string $status) => $status !== SessionStatus::Closed->value),
             'sessionStatusLabel' => $statuses->count() > 1 ? 'Status berbeda per rombel' : self::SESSION_LABELS[$examSession->status->value],
@@ -475,6 +476,7 @@ class ExamOperationsController extends Controller
             'statistics' => $this->recapTotals($classRecap),
             'class_recap' => $classRecap->pluck('statistics', 'id'),
             'participants' => $participants,
+            'reset_limit' => app(ExamResetAllowance::class)->limit(),
             'updated_at' => now()->format('H:i:s'),
         ])->header('Cache-Control', 'private, no-store');
     }

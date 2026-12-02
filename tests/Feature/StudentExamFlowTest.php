@@ -1191,6 +1191,17 @@ class StudentExamFlowTest extends TestCase
         $this->assertDatabaseCount('exam_answers', 1);
         $this->assertSame($deadline, app(ExamAttemptService::class)->deadline($attempt->fresh())->toIso8601String());
         $this->get(route('operations.sessions.show', $assignment->examSession))->assertOk()->assertSee('Batas reset atau izin lanjut tercapai.')->assertDontSee('Reset pelanggaran ke 0');
+
+        $settingsUrl = route('operations.security-settings.update');
+        $this->put($settingsUrl, ['violation_limit' => 3, 'reset_limit' => -1])->assertSessionHasErrors('reset_limit');
+        $this->put($settingsUrl, ['violation_limit' => 3, 'reset_limit' => 5])->assertSessionHasNoErrors();
+        $this->get(route('operations.activity.history', $assignment))->assertOk()->assertSee('2/5');
+        $this->getJson(route('operations.sessions.progress', [$assignment->examSession, 'assignment_ids' => [$assignment->id]]))->assertOk()
+            ->assertJsonPath('reset_limit', 5)->assertJsonPath('participants.'.$assignment->id.'.reset_used', 3);
+        $this->post(route('operations.attempts.reset-violations', $attempt), ['reason' => 'Jatah dinaikkan untuk sesi ini.'])
+            ->assertSessionHasNoErrors();
+        $this->assertSame(4, $assignment->fresh()->security_reset_count);
+        $this->assertNull($attempt->fresh()->security_locked_at);
     }
 
     public function test_whole_attempt_reset_does_not_renew_the_shared_reset_allowance(): void
@@ -1636,7 +1647,7 @@ class StudentExamFlowTest extends TestCase
         $this->assertSame(1, $after->viewData('rows')->firstWhere('student.id', $secondStudent->student_id)['rank']);
     }
 
-    public function test_core_score_report_shows_subjects_in_one_screen_table_and_groups_them_in_print(): void
+    public function test_core_score_report_has_one_continuous_table_for_all_subjects_on_screen_and_in_print(): void
     {
         [, $assignment] = $this->makeExam();
         $component = $assignment->assessmentSubject;
@@ -1664,16 +1675,15 @@ class StudentExamFlowTest extends TestCase
         $this->assertStringContainsString('Rank', $screenTables[0]->textContent);
 
         $tables = $xpath->query('//*[@data-print-content]//table');
-        $this->assertCount(2, $tables);
-        foreach ($tables as $table) {
-            $columns = $xpath->query('.//tbody/tr[1]/td', $table);
-            $this->assertLessThanOrEqual(15, $columns->length);
-            $this->assertStringContainsString('Nama Peserta Didik', $table->textContent);
-            $this->assertStringContainsString('Peserta Uji', $table->textContent);
-        }
+        $this->assertCount(1, $tables);
+        $this->assertCount(15, $xpath->query('.//tbody/tr', $tables[0]));
+        $this->assertCount(7, $xpath->query('.//tbody/tr[1]/td', $tables[0]));
+        $this->assertStringContainsString('Nama Peserta Didik', $tables[0]->textContent);
+        $this->assertCount(15, $xpath->query('.//tr/td/strong[text()="Peserta Uji"]', $tables[0]));
+        $this->assertStringNotContainsString('Kelompok mata pelajaran', $response->getContent());
         foreach (range(1, 14) as $index) {
             $this->assertCount(1, $xpath->query('.//th[text()="Mapel Cetak '.$index.'"]', $screenTables[0]));
-            $this->assertCount(1, $xpath->query('//*[@data-print-content]//th[text()="Mapel Cetak '.$index.'"]'));
+            $this->assertCount(1, $xpath->query('.//td[text()="Mapel Cetak '.$index.'"]', $tables[0]));
         }
     }
 

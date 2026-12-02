@@ -172,7 +172,7 @@ class ExamFlyerController extends Controller
             'trial' => false, 'locationRequired' => true,
             'notice' => null, 'schedule' => collect(),
             'flyers' => $flyers, 'printTitle' => $printTitle, 'toolbarLabel' => $toolbarLabel,
-            'resetLimit' => ExamResetAllowance::LIMIT, 'schoolName' => $schoolName, 'school' => $school,
+            'resetLimit' => app(ExamResetAllowance::class)->limit(), 'schoolName' => $schoolName, 'school' => $school,
         ])
             ->header('Cache-Control', 'no-store, private')->header('X-Robots-Tag', 'noindex, nofollow');
     }

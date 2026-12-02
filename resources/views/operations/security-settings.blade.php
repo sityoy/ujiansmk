@@ -20,7 +20,18 @@
                 <span class="text-sm text-slate-300">kali</span>
             </div>
             @error('violation_limit')<p id="limit-error" role="alert" class="text-sm text-rose-300">{{ $message }}</p>@enderror
-            <button type="submit" class="rounded-lg bg-cyan-400 px-4 py-2.5 text-sm font-semibold text-slate-950">Simpan batas</button>
+            <div class="border-t border-white/10 pt-4">
+                <label for="reset-limit" class="block text-sm font-semibold">Jatah pemulihan per peserta per ujian</label>
+                <p id="reset-help" class="mt-2 text-sm leading-6 text-slate-300">Jatah dipakai bersama untuk Reset Pelanggaran, Reset &amp; Ulang, dan Izin Lanjut yang memakai jatah. Sisa dihitung dari jatah maksimal dikurangi yang sudah dipakai. Perubahan segera berlaku di Ujian Inti dan Uji Coba. Isi 0 untuk menonaktifkan pemulihan.</p>
+                <div class="mt-3 flex items-center gap-3">
+                    <input id="reset-limit" name="reset_limit" type="number" inputmode="numeric" min="0" max="{{ $maxLimit }}" step="1" required
+                        value="{{ old('reset_limit', $resetLimit) }}" aria-describedby="reset-help @error('reset_limit') reset-error @enderror" @error('reset_limit') aria-invalid="true" @enderror
+                        class="w-24 rounded-lg border border-white/10 bg-slate-950 px-3 py-2.5 text-sm">
+                    <span class="text-sm text-slate-300">kali</span>
+                </div>
+                @error('reset_limit')<p id="reset-error" role="alert" class="mt-2 text-sm text-rose-300">{{ $message }}</p>@enderror
+            </div>
+            <button type="submit" class="rounded-lg bg-cyan-400 px-4 py-2.5 text-sm font-semibold text-slate-950">Simpan pengaturan</button>
         </form>
     </section>
 @endsection

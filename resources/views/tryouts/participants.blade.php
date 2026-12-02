@@ -119,14 +119,14 @@
                                 @endif
                                 @if ($canRestart)
                                     <form method="POST" action="{{ $attempt ? route('tryouts.attempts.restart', [$trialExam, $attempt]) : '' }}"
-                                        data-trial-restart @if (! $attempt) hidden @endif class="mb-2"
+                                        data-trial-restart @if (! $attempt || $attempt->security_reset_count >= $resetLimit) hidden @endif class="mb-2"
                                         onsubmit="return confirm('Reset peserta agar bisa mengulang dari awal? Nilai lama akan dikeluarkan dari rekap aktif.')">
                                         @csrf
                                         <button type="submit" class="rounded-lg border border-amber-300/30 px-3 py-2 text-xs font-semibold text-amber-200">Reset &amp; ulangi simulasi</button>
                                     </form>
                                 @endif
-                                @if($attempt)<p data-reset-used class="mb-2 text-xs text-amber-200">Pemulihan terpakai {{ $attempt->security_reset_count }}/{{ \App\Services\Exams\ExamResetAllowance::LIMIT }} · jatah bersama seluruh petugas</p>@endif
-                                @if ($attempt && $attempt->security_reset_count < \App\Services\Exams\ExamResetAllowance::LIMIT && $attempt->status === 'in_progress' && $attempt->violation_count > 0 && in_array(auth()->user()->role->value, ['super_admin','committee','principal'], true))
+                                @if($attempt)<p data-reset-used class="mb-2 text-xs text-amber-200">Pemulihan terpakai {{ $attempt->security_reset_count }}/{{ $resetLimit }} · Sisa jatah reset {{ max(0, $resetLimit - $attempt->security_reset_count) }}</p>@endif
+                                @if ($attempt && $attempt->security_reset_count < $resetLimit && $attempt->status === 'in_progress' && $attempt->violation_count > 0 && in_array(auth()->user()->role->value, ['super_admin','committee','principal'], true))
                                     <details><summary class="cursor-pointer text-xs font-semibold text-rose-300">Reset pelanggaran</summary>
                                         <form method="POST" action="{{ route('tryouts.attempts.reset-violations', [$trialExam, $attempt]) }}" class="mt-3 space-y-2" onsubmit="return confirm('Reset pelanggaran peserta ini? Jawaban dan waktu tidak direset.')">
                                             @csrf
@@ -135,7 +135,7 @@
                                         </form>
                                     </details>
                                 @else
-                                    <span class="text-xs text-slate-500">{{ $attempt?->security_reset_count >= \App\Services\Exams\ExamResetAllowance::LIMIT ? 'Batas reset atau izin lanjut tercapai.' : ($attempt ? 'Pemantauan saja' : 'Belum ada aktivitas') }}</span>
+                                    <span class="text-xs text-slate-500">{{ $attempt && $attempt->security_reset_count >= $resetLimit ? 'Batas reset atau izin lanjut tercapai.' : ($attempt ? 'Pemantauan saja' : 'Belum ada aktivitas') }}</span>
                                 @endif
                             </td>
                         </tr>
@@ -197,7 +197,7 @@
                                 }
                             }
                             const resets = row.querySelector('[data-reset-used]');
-                            if (resets) resets.textContent = 'Pemulihan terpakai ' + participant.reset_used + '/' + @json(\App\Services\Exams\ExamResetAllowance::LIMIT) + ' · jatah bersama seluruh petugas';
+                            if (resets) resets.textContent = 'Pemulihan terpakai ' + participant.reset_used + '/' + data.reset_limit + ' · Sisa jatah reset ' + Math.max(0, data.reset_limit - participant.reset_used);
                             if (started) started.textContent = participant.started_at ?? '—';
                             if (submitted) submitted.textContent = participant.submitted_at ?? '—';
                             if (violations) violations.textContent = participant.violations === null
