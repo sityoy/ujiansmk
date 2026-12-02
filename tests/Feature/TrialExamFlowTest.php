@@ -870,9 +870,25 @@ class TrialExamFlowTest extends TestCase
 
     public function test_trial_and_core_exam_keep_the_same_strict_security_policy(): void
     {
-        $this->assertSame(3, ExamSecurityService::LIMIT);
-        $this->assertSame(ExamSecurityService::LIMIT, TrialExamSecurityService::LIMIT);
+        $this->assertSame(3, app(\App\Services\Exams\ExamSecuritySettings::class)->limit());
         $this->assertSame(ExamSecurityService::CLIENT_CATEGORIES, TrialExamSecurityService::CLIENT_CATEGORIES);
+    }
+
+    public function test_trial_attempt_uses_the_configured_limit_even_when_the_setting_changes_later(): void
+    {
+        [$trial] = $this->makeTrial();
+        $settings = app(\App\Services\Exams\ExamSecuritySettings::class);
+        $settings->setLimit(2);
+        $this->startTrial($trial, ['participant_identifier' => '1234567890', 'access_code' => 'SJR-SMKBHG'])->assertRedirect();
+        $attempt = TrialAttempt::firstOrFail();
+        $settings->setLimit(4);
+        $this->get(route('tryout.show', [$trial, $attempt]))->assertOk()->assertSee('Pelanggaran 0/2');
+        for ($count = 1; $count <= 2; $count++) {
+            $this->postJson(route('tryout.incident', [$trial, $attempt]), [
+                'category' => 'tab_hidden', 'event_id' => (string) Str::uuid(),
+            ])->assertOk()->assertJson(['violations' => $count, 'limit' => 2, 'locked' => $count === 2]);
+            $this->travel(4)->seconds();
+        }
     }
 
     public function test_trial_resets_share_a_three_action_limit_across_roles_without_losing_answers_or_audit(): void

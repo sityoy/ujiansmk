@@ -10,6 +10,7 @@ use App\Models\TrialLocation;
 use App\Models\TrialQuestion;
 use App\Models\TrialQuestionBank;
 use App\Services\Attendance\Geofence;
+use App\Services\Exams\ExamSecuritySettings;
 use App\Services\Exams\StudentQuestionSections;
 use App\Services\Exams\TrialExamAttemptService;
 use App\Services\Exams\TrialExamSecurityService;
@@ -229,6 +230,7 @@ class TrialExamPublicController extends Controller
         $token = Str::random(64);
         $attempt = TrialAttempt::create([
             'trial_exam_id' => $trialExam->id,
+            'violation_limit' => app(ExamSecuritySettings::class)->limit(),
             'student_id' => $student->id,
             'participant_name' => $student->full_name,
             'participant_identifier' => $participantIdentifier,

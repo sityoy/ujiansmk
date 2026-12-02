@@ -12,15 +12,13 @@ use Illuminate\Validation\ValidationException;
 
 class ExamSecurityService
 {
-    public const LIMIT = 3;
-
     // Previously locked attempts still need a supervisor to release the lock.
     public const PREVIOUS_LOCK_LIMIT = 2;
     public const GESTURE_WARNING = 'gesture_warning';
 
-    public static function canResetCount(int $count, bool $locked): bool
+    public static function canResetCount(int $count, bool $locked, int $limit): bool
     {
-        return $count >= self::LIMIT || ($locked && $count >= self::PREVIOUS_LOCK_LIMIT);
+        return $count >= $limit || ($locked && $count >= self::PREVIOUS_LOCK_LIMIT);
     }
 
     public const CLIENT_CATEGORIES = [
@@ -53,7 +51,7 @@ class ExamSecurityService
             'enabled' => $attempt->security_enabled,
             'locked' => $attempt->status === AttemptStatus::InProgress && $attempt->security_locked_at !== null,
             'violations' => (int) $attempt->violation_count,
-            'limit' => self::LIMIT,
+            'limit' => $attempt->violation_limit,
             'deadline' => app(ExamAttemptService::class)->deadline($attempt)->toIso8601String(),
             'server_time' => now()->toIso8601String(),
         ];
@@ -94,10 +92,10 @@ class ExamSecurityService
 
             if (! $duplicateSignal) {
                 $count = $attempt->security_enabled
-                    ? min(self::LIMIT, $attempt->violation_count + 1)
+                    ? min($attempt->violation_limit, $attempt->violation_count + 1)
                     : $attempt->violation_count + 1;
                 $attempt->violation_count = $count;
-                if ($attempt->security_enabled && $count >= self::LIMIT) {
+                if ($attempt->security_enabled && $count >= $attempt->violation_limit) {
                     $attempt->security_locked_at = now();
                     $attempt->security_lock_version++;
                 }
@@ -162,9 +160,9 @@ class ExamSecurityService
                     'security' => 'Waktu ujian sudah habis. Pelanggaran tidak dapat direset.',
                 ]);
             }
-            if (! self::canResetCount($attempt->violation_count, $attempt->security_locked_at !== null)) {
+            if (! self::canResetCount($attempt->violation_count, $attempt->security_locked_at !== null, $attempt->violation_limit)) {
                 throw ValidationException::withMessages([
-                    'security' => 'Reset pelanggaran tersedia setelah peserta mencapai '.self::LIMIT.' pelanggaran.',
+                    'security' => 'Reset pelanggaran tersedia setelah peserta mencapai '.$attempt->violation_limit.' pelanggaran.',
                 ]);
             }
 

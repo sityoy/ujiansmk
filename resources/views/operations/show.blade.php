@@ -105,7 +105,7 @@
                             <td class="min-w-72 px-5 py-4 text-slate-300">
                                 <p data-reset-used class="mb-2 text-xs text-amber-200">Pemulihan terpakai {{ $assignment->security_reset_count }}/{{ \App\Services\Exams\ExamResetAllowance::LIMIT }} · jatah bersama seluruh petugas</p>
                                 @if ($assignment->security_reset_count >= \App\Services\Exams\ExamResetAllowance::LIMIT)<p class="mb-2 text-xs text-rose-300">Batas reset atau izin lanjut tercapai.</p>@endif
-                                <p data-progress-violations>{{ $attempt?->violation_count ?? 0 }}{{ $attempt?->security_enabled ? '/'. \App\Services\Exams\ExamSecurityService::LIMIT : '' }}</p>
+                                <p data-progress-violations>{{ $attempt?->violation_count ?? 0 }}{{ $attempt?->security_enabled ? '/'. $attempt->violation_limit : '' }}</p>
                                 @if ($attempt)
                                     <x-exam-incident-history :incidents="$attempt->securityIncidents" />
                                     @if ($status === 'locked' && in_array(auth()->user()->role->value, ['super_admin', 'committee', 'principal', 'proctor'], true))
@@ -126,7 +126,7 @@
                                     @endif
                                     @if ($assignment->security_reset_count < \App\Services\Exams\ExamResetAllowance::LIMIT
                                         && $attempt->security_enabled && $attempt->status === \App\Enums\AttemptStatus::InProgress
-                                        && \App\Services\Exams\ExamSecurityService::canResetCount($attempt->violation_count, $attempt->security_locked_at !== null)
+                                        && \App\Services\Exams\ExamSecurityService::canResetCount($attempt->violation_count, $attempt->security_locked_at !== null, $attempt->violation_limit)
                                         && in_array(auth()->user()->role->value, ['super_admin', 'committee', 'principal'], true)
                                         && ! app(\App\Services\Exams\ExamAttemptService::class)->isExpired($attempt->setRelation('assignment', $assignment)))
                                         @include('operations.reset-violations-form', ['resetAttempt' => $attempt])
@@ -214,7 +214,7 @@
                                 if (element) element.textContent = value ?? '—';
                             }
                             const violations = row.querySelector('[data-progress-violations]');
-                            if (violations) violations.textContent = participant.violations + (participant.security_enabled ? '/' + @json(\App\Services\Exams\ExamSecurityService::LIMIT) : '');
+                            if (violations) violations.textContent = participant.violations + (participant.security_enabled ? '/' + participant.violation_limit : '');
                             const resets = row.querySelector('[data-reset-used]');
                             if (resets) resets.textContent = 'Pemulihan terpakai ' + participant.reset_used + '/' + @json(\App\Services\Exams\ExamResetAllowance::LIMIT) + ' · jatah bersama seluruh petugas';
                             if (answered) answered.textContent = participant.answered;

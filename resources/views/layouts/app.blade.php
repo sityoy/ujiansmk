@@ -101,7 +101,10 @@
                                     @endcan
                                     <a href="{{ route('grading.index') }}" class="block rounded-lg px-3 py-2.5 {{ request()->routeIs('grading.*') ? 'bg-cyan-400 text-slate-950 font-semibold' : 'text-slate-400 hover:bg-white/5 hover:text-white' }}">Koreksi jawaban</a>
                                 @endif
-                                <a href="{{ route('operations.index') }}" class="block rounded-lg px-3 py-2.5 {{ request()->routeIs('operations.*') ? 'bg-cyan-400 text-slate-950 font-semibold' : 'text-slate-400 hover:bg-white/5 hover:text-white' }}">Pemantauan peserta</a>
+                                <a href="{{ route('operations.index') }}" class="block rounded-lg px-3 py-2.5 {{ request()->routeIs('operations.*') && !request()->routeIs('operations.security-settings.*') ? 'bg-cyan-400 text-slate-950 font-semibold' : 'text-slate-400 hover:bg-white/5 hover:text-white' }}">Pemantauan peserta</a>
+                                @if (in_array($currentRole, ['super_admin', 'committee', 'principal'], true))
+                                    <a href="{{ route('operations.security-settings.edit') }}" class="block rounded-lg px-3 py-2.5 {{ request()->routeIs('operations.security-settings.*') ? 'bg-cyan-400 text-slate-950 font-semibold' : 'text-slate-400 hover:bg-white/5 hover:text-white' }}">Pengaturan pelanggaran</a>
+                                @endif
                                 @if (in_array($currentRole, ['super_admin', 'committee', 'proctor'], true))
                                     <a href="{{ route('attendance.index') }}" class="block rounded-lg px-3 py-2.5 {{ request()->routeIs('attendance.*') ? 'bg-cyan-400 text-slate-950 font-semibold' : 'text-slate-400 hover:bg-white/5 hover:text-white' }}">Absensi & keamanan</a>
                                 @endif

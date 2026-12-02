@@ -117,7 +117,7 @@
                                                 </ol>
                                             @endforeach
                                             @if ($attempt)
-                                                <p>Percobaan terakhir · Hitungan pelanggaran {{ (int) $attempt->violation_count }}/{{ \App\Services\Exams\TrialExamSecurityService::LIMIT }}</p>
+                                                <p>Percobaan terakhir · Hitungan pelanggaran {{ (int) $attempt->violation_count }}/{{ $attempt->violation_limit }}</p>
                                                 @if ($hasCurrentHistory)
                                                     <ol>
                                                         @forelse ($attempt->securityIncidents as $incident)

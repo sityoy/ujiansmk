@@ -8,13 +8,13 @@
     @php($shuffleOptions = $optionOrder->shouldShuffle($attempt->assignment->assessmentSubject->subject))
     @if ($attempt->security_enabled)
         <div id="exam-security" data-state-url="{{ route('student.exams.security', $attempt) }}"
-            data-violation-limit="{{ \App\Services\Exams\ExamSecurityService::LIMIT }}" data-event-url="{{ route('student.exams.incident', $attempt) }}"
+            data-violation-limit="{{ $attempt->violation_limit }}" data-event-url="{{ route('student.exams.incident', $attempt) }}"
             data-index-url="{{ route('student.exams.result', $attempt) }}" data-attempt-id="{{ $attempt->id }}"
             data-count="{{ $attempt->violation_count }}" data-locked="0">
             <div id="security-panel" role="dialog" aria-modal="true" aria-labelledby="security-title" class="fixed inset-0 z-50 overflow-y-auto bg-slate-950/95 p-3 backdrop-blur sm:p-6">
                 <section class="mx-auto mt-3 max-w-xl rounded-3xl border border-amber-400/30 bg-slate-900 p-4 shadow-xl sm:mt-12 sm:p-6">
                     <div class="flex flex-wrap items-center justify-between gap-2">
-                        <p class="text-xs font-semibold uppercase tracking-widest text-amber-300">Pengawasan ujian · batas {{ \App\Services\Exams\ExamSecurityService::LIMIT }} pelanggaran</p>
+                        <p class="text-xs font-semibold uppercase tracking-widest text-amber-300">Pengawasan ujian · batas {{ $attempt->violation_limit }} pelanggaran</p>
                         <x-theme-picker />
                     </div>
                     <h2 id="security-title" class="mt-4 text-2xl font-semibold">Siap masuk mode ujian?</h2>
@@ -46,7 +46,7 @@
                 <span id="save-status" role="status">Simpan otomatis</span>
                 <button id="retry-save" type="button" hidden class="font-semibold text-amber-300">Coba simpan lagi</button>
             </div>
-            @if ($attempt->security_enabled)<span id="security-count" class="text-rose-300">Pelanggaran {{ $attempt->violation_count }}/{{ \App\Services\Exams\ExamSecurityService::LIMIT }}</span>@endif
+            @if ($attempt->security_enabled)<span id="security-count" class="text-rose-300">Pelanggaran {{ $attempt->violation_count }}/{{ $attempt->violation_limit }}</span>@endif
         </div>
     </header>
     @if ($attempt->security_enabled)<x-exam-gesture-notice />@endif
@@ -215,7 +215,7 @@
 
     </script>
     @if ($attempt->security_enabled)
-        <script src="{{ asset('js/exam-security.js') }}?v=20261201-3" defer></script>
+        <script src="{{ asset('js/exam-security.js') }}?v=20261202-1" defer></script>
     @else
         <script>
             document.addEventListener('visibilitychange', () => {

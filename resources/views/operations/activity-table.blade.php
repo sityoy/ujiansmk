@@ -43,7 +43,7 @@
                             <div class="flex flex-wrap gap-2">
                                 <a href="{{ $historyUrl }}" class="whitespace-nowrap font-semibold text-cyan-300">Lihat Riwayat</a>
                                 @if ($canRestart && $participant->attempt_status === \App\Enums\AttemptStatus::InProgress
-                                    && $participant->security_enabled && \App\Services\Exams\ExamSecurityService::canResetCount($participant->violation_count, (bool) $participant->security_locked_at))
+                                    && $participant->security_enabled && \App\Services\Exams\ExamSecurityService::canResetCount($participant->violation_count, (bool) $participant->security_locked_at, (int) $participant->violation_limit))
                                     <a href="{{ $historyUrl }}#reset-pelanggaran" class="whitespace-nowrap font-semibold text-amber-300">Reset Pelanggaran &amp; Lanjut</a>
                                 @endif
                                 @if ($canRestart)

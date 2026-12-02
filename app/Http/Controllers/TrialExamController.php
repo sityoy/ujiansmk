@@ -169,6 +169,7 @@ class TrialExamController extends Controller
                     'started_at' => $attempt?->started_at?->format('d/m/Y H:i:s'),
                     'submitted_at' => $attempt?->submitted_at?->format('d/m/Y H:i:s'),
                     'violations' => $attempt?->violation_count,
+                    'violation_limit' => $attempt?->violation_limit,
                     'reset_used' => (int) ($attempt?->security_reset_count ?? 0),
                     'incidents' => $attempt?->security_incidents_count,
                     ...($canRestart ? ['restart_url' => $attempt ? route('tryouts.attempts.restart', [$trialExam, $attempt]) : null] : []),

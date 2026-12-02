@@ -632,6 +632,39 @@ class StudentExamFlowTest extends TestCase
         $this->actingAs($other)->get(route('student.exams.history', $assignment))->assertNotFound();
     }
 
+    public function test_school_staff_can_configure_the_violation_limit_for_new_attempts(): void
+    {
+        [$student, $assignment] = $this->makeExam();
+        $old = $this->startAttempt($assignment);
+        $edit = route('operations.security-settings.edit');
+        $update = route('operations.security-settings.update');
+        foreach ([UserRole::Teacher, UserRole::Proctor, UserRole::Student] as $role) {
+            $this->actingAs(User::factory()->create(['role' => $role]))->get($edit)->assertForbidden();
+            $this->put($update, ['violation_limit' => 1])->assertForbidden();
+        }
+        foreach ([UserRole::SuperAdmin, UserRole::Committee, UserRole::Principal] as $index => $role) {
+            $actor = User::factory()->create(['role' => $role]);
+            $this->actingAs($actor)->get($edit)->assertOk()->assertSee('Batas pelanggaran');
+            $this->from($edit)->put($update, ['violation_limit' => 0])->assertSessionHasErrors('violation_limit');
+            $this->put($update, ['violation_limit' => [5, 4, 1][$index]])->assertRedirect($edit)->assertSessionHasNoErrors();
+        }
+
+        $newAssignment = $this->additionalParticipant($assignment->examSession, 'NEW-LIMIT', 'Peserta Batas Baru');
+        $newStudent = User::factory()->create(['role' => UserRole::Student]);
+        $newAssignment->student->update(['user_id' => $newStudent->id]);
+        $new = $this->startAttempt($newAssignment);
+        $this->securityEvent($student, $old)->assertJson(['violations' => 1, 'limit' => 3, 'locked' => false]);
+        $this->securityEvent($newStudent, $new, null, 'gesture_warning')->assertJson(['violations' => 0, 'limit' => 1, 'locked' => false]);
+        $this->securityEvent($newStudent, $new)->assertJson(['violations' => 1, 'limit' => 1, 'locked' => true]);
+        $this->get(route('student.exams.show', $new))->assertOk()->assertSee('Pelanggaran 1/1');
+
+        $this->actingAs($actor)->post(route('operations.activity.reset-locked', ['date' => now()->toDateString()]), [
+            'reason' => 'Perangkat sudah diperiksa.',
+        ])->assertSessionHasNoErrors();
+        $this->assertNull($new->fresh()->security_locked_at);
+        $this->assertSame(1, $new->fresh()->violation_limit);
+    }
+
     public function test_security_events_are_idempotent_and_simultaneous_signals_count_once(): void
     {
         [$user, $assignment] = $this->makeExam();

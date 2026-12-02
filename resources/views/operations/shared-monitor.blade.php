@@ -213,7 +213,7 @@
                                                 'Jawaban dikumpulkan' => $participant->submitted_at,
                                             ]);
                                         @endphp
-                                        <div>{{ $participant->violation_count ?? 0 }}{{ $participant->security_enabled ? '/'.$violationLimit : '' }} pelanggaran aktif</div>
+                                        <div>{{ $participant->violation_count ?? 0 }}{{ $participant->security_enabled ? '/'.$participant->violation_limit : '' }} pelanggaran aktif</div>
                                         <details>
                                             <summary>Lihat riwayat · {{ $incidents->count() }} catatan insiden</summary>
                                             <p class="history-caption">Riwayat penugasan (WIB)</p>

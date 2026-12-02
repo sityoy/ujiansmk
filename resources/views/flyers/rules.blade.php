@@ -26,6 +26,6 @@
 </section>
 <section class="warning-note" data-print-block aria-labelledby="warning-title-{{ $pageNumber }}">
     <h2 id="warning-title-{{ $pageNumber }}">Peringatan pelanggaran</h2>
-    <p><strong>Peringatan sebelum batas tercapai. Ujian terkunci pada pelanggaran ke-{{ \App\Services\Exams\ExamSecurityService::LIMIT }}.</strong> Panggil pengawas jika ujian terkunci. Waktu ujian tetap berjalan saat terkunci.</p>
+    <p><strong>Peringatan sebelum batas tercapai. Ujian terkunci pada pelanggaran ke-{{ app(\App\Services\Exams\ExamSecuritySettings::class)->limit() }}.</strong> Panggil pengawas jika ujian terkunci. Waktu ujian tetap berjalan saat terkunci.</p>
     <p>{{ $trial ? 'Reset pelanggaran hanya oleh petugas berwenang, maksimal '.$resetLimit.' kali per percobaan.' : 'Reset pelanggaran atau izin lanjut ditangani petugas berwenang, maksimal '.$resetLimit.' kali sesuai jatah sistem.' }}</p>
 </section>
