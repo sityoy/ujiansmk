@@ -921,3 +921,35 @@ html[data-theme='light'] .data-grid > thead > tr > th { color: #1e293b; }
         border-bottom-width: 0;
     }
 }
+
+.exam-filter-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+    gap: .75rem;
+}
+.exam-filter-grid > label {
+    min-width: 0;
+    color: inherit;
+    font-size: .8125rem;
+}
+.exam-data-scroll {
+    max-width: 100%;
+    overscroll-behavior-inline: contain;
+}
+.exam-data-scroll:focus-visible {
+    outline: 2px solid #06b6d4;
+    outline-offset: 2px;
+}
+@media (max-width: 767px) {
+    .app-main :is(.exam-filter-grid input, .exam-filter-grid select) {
+        min-height: 44px;
+        font-size: 1rem;
+    }
+    .exam-data-scroll > .data-grid {
+        min-width: max(100%, 38rem);
+    }
+    .exam-data-scroll .data-grid :is(th, td) {
+        padding: .625rem;
+        overflow-wrap: anywhere;
+    }
+}

@@ -127,9 +127,6 @@
                     @forelse ($participants as $participant)
                         @php
                             $attempt = $isSessionReport ? $participant->attempt : null;
-                            $status = ($isSessionReport ? $attempt?->status : $participant->attempt_status)?->value ?? $participant->status->value;
-                            $lockedAt = $isSessionReport ? $attempt?->security_locked_at : $participant->security_locked_at;
-                            if ($status === 'in_progress' && $lockedAt) $status = 'locked';
                             $score = $isSessionReport ? $attempt?->score : $participant->score;
                             $grading = $isSessionReport ? $attempt?->grading_status : \App\Enums\GradingStatus::tryFrom($participant->grading_status ?? '');
                             $incidents = $isSessionReport ? $attempt?->violation_count : $participant->violation_count;
@@ -149,7 +146,7 @@
                                 <td>{{ $participant->class_name }}</td>
                                 <td>{{ $participant->subject_name }}</td>
                             @endif
-                            <td>{{ $participantLabels[$status] ?? 'Perlu pemeriksaan' }}</td>
+                            <td>{{ $participantLabels[$participant->monitorStatus()] ?? 'Perlu pemeriksaan' }}</td>
                             @if ($isSessionReport)
                                 <td class="number">{{ $attempt?->answers_count ?? 0 }} / {{ $participant->assessmentSubject->questions_count }}</td>
                                 <td>

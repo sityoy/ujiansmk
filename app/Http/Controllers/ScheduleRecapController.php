@@ -9,6 +9,7 @@ use App\Models\AssessmentPeriod;
 use App\Models\ExamSession;
 use App\Models\SchoolClass;
 use App\Models\SchoolProfile;
+use App\Support\ExamSessionFilters;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -43,6 +44,7 @@ class ScheduleRecapController extends Controller
     public function __invoke(Request $request): Response
     {
         $filters = $request->validate([
+            ...Arr::only(ExamSessionFilters::rules(), ['academic_year_id', 'session_subject_id', 'session_id', 'month', 'year']),
             'session_period_id' => ['nullable', 'integer', 'min:1'],
             'session_class_id' => ['nullable', 'integer', 'min:1'],
             'session_grade_level' => ['nullable', 'integer', 'min:1'],
@@ -64,7 +66,10 @@ class ScheduleRecapController extends Controller
         $kind = $filters['session_kind'] ?? null;
         $status = $filters['session_status'] ?? null;
 
-        $sessions = ExamSession::query()
+        $sessions = ExamSessionFilters::sessions(
+            ExamSession::query(), Arr::only($filters, ['academic_year_id', 'session_subject_id', 'session_id'])
+                + ($date === null ? Arr::only($filters, ['month', 'year']) : []),
+        )
             ->whereHas('assessmentSubject', function (Builder $query) use ($periodId, $classId, $gradeLevel, $search): void {
                 $query->when($periodId, fn (Builder $subjects) => $subjects->where('assessment_period_id', $periodId))
                     ->when($gradeLevel !== null, fn (Builder $subjects) => $subjects
@@ -101,7 +106,8 @@ class ScheduleRecapController extends Controller
             return $date !== null ? $start->toDateString() === $date : ($weekday === null || $start->isoWeekday() === $weekday);
         });
 
-        $periods = AssessmentPeriod::with('academicYear')->orderByDesc('starts_on')->get();
+        $periods = AssessmentPeriod::with('academicYear')->when($filters['academic_year_id'] ?? null, fn ($query, $year) => $query
+            ->where('academic_year_id', $year))->orderByDesc('starts_on')->get();
         $period = $periods->find($periodId);
         $gradeOptions = SchoolClass::query()->distinct()->orderBy('grade_level')->pluck('grade_level')
             ->mapWithKeys(fn (int $level) => [$level => $this->gradeLabel($level)]);
@@ -110,6 +116,8 @@ class ScheduleRecapController extends Controller
         $statuses = ['ready' => 'Terbit atau aktif', ...self::STATUSES];
         $filterLabel = collect([
             $dateLabel ?? ($weekdayLabel ? 'Hari '.$weekdayLabel : null),
+            isset($filters['month']) ? Carbon::create(2026, (int) $filters['month'], 1)->locale('id')->translatedFormat('F') : null,
+            $filters['year'] ?? null,
             $kind ? self::KINDS[$kind] : null,
             $status ? $statuses[$status] : null,
             $search !== '' ? 'Pencarian “'.$search.'”' : null,
@@ -151,7 +159,8 @@ class ScheduleRecapController extends Controller
             'statuses' => $statuses,
             'filters' => $filters,
             'filterLabel' => $filterLabel,
-            'backUrl' => route('scheduling.index', Arr::only($filters, ['session_period_id', 'session_class_id', 'session_search'])).'#sesi-ujian',
+            'backUrl' => route('scheduling.index', Arr::only($filters, ['session_period_id', 'session_class_id', 'session_search', 'session_kind', 'academic_year_id', 'session_subject_id', 'session_id', 'month', 'year'])
+                + array_filter(['date' => $date, 'weekday' => $weekday, 'status' => $status === 'ready' ? null : $status])).'#sesi-ujian',
             'groups' => $groups,
             'scope' => ($period ? $this->periodLabel($period) : 'Semua periode').' · '.($gradeLevel === null ? 'Semua kelas' : $this->gradeLabel($gradeLevel)),
             'hasDraft' => $hasDraft,

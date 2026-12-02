@@ -90,7 +90,7 @@
                                 <p class="mt-1 text-xs text-slate-500">{{ $assignment->assessmentSubject->schoolClass->name }}{{ $allClasses && $assignment->examSession->room_name ? ' · '.$assignment->examSession->room_name : '' }} · NIS {{ $assignment->student->student_number }} · NISN {{ $assignment->student->nisn ?: '—' }}</p>
                             </td>
                             <td data-progress-attendance class="px-5 py-4 text-xs {{ $checkin === 'verified' ? 'text-emerald-300' : 'text-amber-300' }}">{{ $checkinLabels[$checkin] ?? 'Belum tercatat' }}</td>
-                            <td class="px-5 py-4 text-slate-300" data-progress-status>{{ $participantLabels[$status] ?? 'Perlu pemeriksaan' }}</td>
+                            <td class="px-5 py-4 text-slate-300" data-progress-status>{{ $participantLabels[$assignment->monitorStatus()] ?? 'Perlu pemeriksaan' }}</td>
                             <td class="px-5 py-4 text-slate-300"><p data-progress-label data-progress-total="{{ $rowQuestionCount }}" aria-label="{{ $answered }} / {{ $rowQuestionCount }} jawaban"><span data-progress-answered>{{ $answered }}</span> / {{ $rowQuestionCount }} jawaban</p><progress data-progress-bar value="{{ $answered }}" max="{{ max(1, $rowQuestionCount) }}" aria-label="Progres jawaban {{ $assignment->student->full_name }}" class="mt-2 h-2 w-24 accent-cyan-400"></progress></td>
                             <td class="whitespace-nowrap px-5 py-4 text-xs leading-6 text-slate-400">Mulai: <span data-progress-started>{{ $attempt?->started_at?->format('H:i:s') ?? '—' }}</span><br>Simpan terakhir: <span data-progress-saved>{{ $attempt?->last_seen_at?->format('H:i:s') ?? '—' }}</span><br>Dikumpulkan: <span data-progress-submitted>{{ $attempt?->submitted_at?->format('H:i:s') ?? '—' }}</span></td>
                             <td class="px-5 py-4 text-slate-300">
@@ -198,7 +198,7 @@
                             const status = row.querySelector('[data-progress-status]');
                             const answered = row.querySelector('[data-progress-answered]');
                             const bar = row.querySelector('[data-progress-bar]');
-                            if (status) status.textContent = labels[participant.status] ?? 'Perlu pemeriksaan';
+                            if (status) status.textContent = labels[participant.display_status ?? participant.status] ?? 'Perlu pemeriksaan';
                             const attendance = row.querySelector('[data-progress-attendance]');
                             if (attendance) {
                                 const verified = participant.attendance === 'verified';

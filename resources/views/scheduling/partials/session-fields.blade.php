@@ -34,7 +34,7 @@
     </label>
     <div class="md:col-span-2 rounded-xl border border-white/10 px-3 py-2 text-xs text-slate-400">
         Durasi <output data-session-duration aria-live="polite" class="ml-1 font-semibold text-cyan-300">{{ $session ? $session->duration_minutes.' menit' : '—' }}</output>
-        <p class="mt-1">Isi waktu mulai dan selesai pada tanggal yang sama. Durasi dihitung otomatis ({{ $minimum }}–{{ $maximum }} menit).</p>
+        <p class="mt-1">Untuk reguler dan susulan, peserta hanya dapat memulai ujian dalam rentang waktu ini. Isi waktu mulai dan selesai pada tanggal yang sama. Durasi dihitung otomatis ({{ $minimum }}–{{ $maximum }} menit).</p>
     </div>
     <label class="text-xs text-slate-400">Status
         <select name="status" required class="mt-2 w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2.5 text-sm">

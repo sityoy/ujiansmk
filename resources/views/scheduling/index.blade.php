@@ -163,29 +163,18 @@
                 <h2 class="mt-2 text-xl font-semibold text-white">Jadwal reguler dan susulan</h2>
                 <p class="mt-1 text-xs text-slate-500">Jadwal dikelompokkan per mapel dan tingkat, jumlah kelompok per halaman dapat dipilih. Buka pengaturan untuk mengatur seluruh rombel sekaligus.</p>
             </div>
-            <a href="{{ route('scheduling.recap', ['session_period_id' => $sessionPeriodId, 'session_class_id' => $sessionClassId, 'session_search' => $sessionSearch !== '' ? $sessionSearch : null]) }}"
+            <a href="{{ route('scheduling.recap', \Illuminate\Support\Arr::only($sessionFilters, ['session_period_id', 'session_class_id', 'session_search', 'academic_year_id', 'session_subject_id', 'session_id', 'month', 'year']) + array_filter(['session_date' => $sessionFilters['date'] ?? null, 'session_weekday' => $sessionFilters['weekday'] ?? null, 'session_kind' => $sessionFilters['session_kind'] ?? null, 'session_status' => $sessionFilters['status'] ?? null])) }}"
                 class="inline-flex rounded-xl border border-cyan-400/35 bg-cyan-400/10 px-4 py-2.5 text-sm font-semibold text-cyan-200">
                 Rekap Jadwal Ujian
             </a>
         </div>
 
-        <form method="GET" action="{{ route('scheduling.index') }}" class="mb-5 grid gap-3 rounded-2xl border border-white/10 bg-white/[0.025] p-4 md:grid-cols-2 xl:grid-cols-[1fr_1fr_1fr_auto_auto]">
-            <select name="session_period_id" class="rounded-xl border border-white/10 bg-slate-950/70 px-3 py-2.5 text-sm">
-                <option value="">Semua periode</option>
-                @foreach ($periods as $period)
-                    <option value="{{ $period->id }}" @selected($sessionPeriodId === $period->id)>{{ $period->name }} · {{ $period->academicYear->name }}</option>
-                @endforeach
-            </select>
-            <select name="session_class_id" class="rounded-xl border border-white/10 bg-slate-950/70 px-3 py-2.5 text-sm">
-                <option value="">Semua kelompok rombel</option>
-                @foreach ($classes as $class)
-                    <option value="{{ $class->id }}" @selected($sessionClassId === $class->id)>{{ $class->name }} · {{ $class->academicYear->name }}</option>
-                @endforeach
-            </select>
-            <input name="session_search" value="{{ $sessionSearch }}" placeholder="Cari mapel atau kode"
-                class="rounded-xl border border-white/10 bg-slate-950/70 px-3 py-2.5 text-sm outline-none focus:border-cyan-400">
-            <button class="rounded-xl bg-cyan-400 px-4 py-2.5 text-sm font-semibold text-slate-950">Tampilkan</button>
-            <a href="{{ route('scheduling.index') }}#sesi-ujian" class="rounded-xl border border-white/10 px-4 py-2.5 text-center text-sm text-slate-300">Reset</a>
+        <form method="GET" action="{{ route('scheduling.index') }}#sesi-ujian" class="mb-5 rounded-2xl border border-white/10 bg-white/[0.025] p-4">
+            <x-exam-session-filters :options="$sessionFilterOptions" :filters="$sessionFilters" :statuses="$statusLabels" />
+            <div class="mt-3 flex flex-wrap gap-2">
+                <button class="rounded-xl bg-cyan-400 px-4 py-2.5 text-sm font-semibold text-slate-950">Tampilkan</button>
+                <a href="{{ route('scheduling.index') }}#sesi-ujian" class="rounded-xl border border-white/10 px-4 py-2.5 text-sm text-slate-300">Reset</a>
+            </div>
         </form>
 
         <div id="sesi-ujian" class="space-y-4">
@@ -193,7 +182,7 @@
                 @include('scheduling.partials.grade-schedule', ['group' => $component])
             @empty
                 <div class="rounded-3xl border border-dashed border-white/10 p-10 text-center text-sm text-slate-500">
-                    Tambahkan periode beserta mapel dan kelas sebelum membuat sesi.
+                    {{ array_filter($sessionFilters) ? 'Tidak ada jadwal sesuai filter.' : 'Tambahkan periode beserta mapel dan kelas sebelum membuat sesi.' }}
                 </div>
             @endforelse
         </div>

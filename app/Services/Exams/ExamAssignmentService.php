@@ -45,8 +45,8 @@ class ExamAssignmentService
 
         return DB::transaction(function () use ($assignment, $makeupSession): ExamAssignment {
             $makeupSession = ExamSession::query()->lockForUpdate()->findOrFail($makeupSession->id);
-            if ($makeupSession->status === SessionStatus::Closed || $makeupSession->kind !== SessionKind::Makeup) {
-                throw ValidationException::withMessages(['exam_session' => 'Sesi tujuan harus berupa susulan yang belum ditutup.']);
+            if ($makeupSession->status === SessionStatus::Closed || $makeupSession->kind !== SessionKind::Makeup || now()->gte($makeupSession->ends_at)) {
+                throw ValidationException::withMessages(['exam_session' => 'Sesi susulan tujuan harus belum berakhir dan belum ditutup.']);
             }
             $lockedAssignment = ExamAssignment::query()
                 ->lockForUpdate()

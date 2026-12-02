@@ -14,6 +14,10 @@ use App\Models\SchoolClass;
 use App\Models\Student;
 use App\Models\Subject;
 use App\Models\User;
+use App\Models\Campus;
+use App\Models\ExamAssignment;
+use App\Models\ExamAttempt;
+use App\Models\ExamSession;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -270,6 +274,67 @@ class MidtermReportEntryTest extends TestCase
             ->assertSee('margin: 8mm 9mm 10mm 11mm', false)
             ->assertSee('zoom: 0.85', false)
             ->assertDontSee('<strong>TP:</strong>', false);
+    }
+
+    public function test_asas_report_preserves_exam_scores_access_and_grade_history(): void
+    {
+        $this->withoutVite();
+        [$period, $class, $student, $subject] = $this->makeContext();
+        $period->update(['type' => AssessmentType::ASAS]);
+        $teacher = User::factory()->create(['role' => UserRole::Teacher]);
+        $homeroom = User::factory()->create(['role' => UserRole::Teacher]);
+        $principal = User::factory()->create(['role' => UserRole::Principal]);
+        $committee = User::factory()->create(['role' => UserRole::Committee]);
+        $admin = User::factory()->create(['role' => UserRole::SuperAdmin]);
+        $subject->update(['teacher_user_id' => $teacher->id]);
+        $class->update(['homeroom_teacher_user_id' => $homeroom->id]);
+        $campus = Campus::create([
+            'name' => 'Sekolah Uji', 'latitude' => -6.20, 'longitude' => 106.81,
+            'radius_meters' => 100, 'max_accuracy_meters' => 50, 'is_active' => true,
+        ]);
+        $session = ExamSession::create([
+            'assessment_subject_id' => $subject->id, 'campus_id' => $campus->id, 'kind' => 'regular',
+            'status' => 'closed', 'starts_at' => '2026-09-05 08:00:00', 'ends_at' => '2026-09-05 09:00:00', 'duration_minutes' => 60,
+        ]);
+        $assignment = ExamAssignment::create([
+            'assessment_subject_id' => $subject->id, 'student_id' => $student->id, 'exam_session_id' => $session->id,
+            'status' => 'completed', 'assigned_at' => $session->starts_at,
+        ]);
+        $attempt = ExamAttempt::create([
+            'exam_assignment_id' => $assignment->id, 'status' => 'submitted',
+            'started_at' => $session->starts_at, 'submitted_at' => $session->ends_at,
+            'device_session_hash' => hash('sha256', 'test-asas'), 'score' => 79,
+        ]);
+        $url = route('reports.exam-report.show', [$period, $class, 'component' => $subject->id]);
+        $print = route('reports.exam-report.print', [$period, $class, $student]);
+        $edit = route('reports.exam-report.grade.update', [$subject, $student]);
+        $payload = ['action' => 'adjust', 'score' => 86.5, 'description' => 'Hasil tindak lanjut', 'reason' => 'Perbaikan nilai rapor'];
+        $this->actingAs($teacher)->get(route('reports.exam-report.index'))->assertOk()->assertSee('Nilai Rapor ASAS');
+        $this->get($url)->assertOk()->assertSee('79,00');
+        $this->get($print)->assertForbidden();
+        $this->put(route('reports.exam-report.objective.update', $subject), ['learning_objective' => 'Menganalisis teks.'])
+            ->assertSessionHasNoErrors();
+        $this->put($edit, $payload)->assertSessionHasNoErrors();
+        $this->assertSame('79.00', $attempt->fresh()->score);
+
+        $this->actingAs($principal)->put(route('reports.exam-report.group.update', $subject), ['report_group' => 'Kelompok Umum'])
+            ->assertSessionHasNoErrors();
+        $this->get($print)->assertOk()->assertSee('Kelompok Umum')->assertSee('86,50')->assertSee('Menganalisis teks.');
+        $this->actingAs($homeroom)->get(route('reports.exam-report.print', [$period, $class]))
+            ->assertOk()->assertSee($student->full_name)->assertSee('79,00')->assertSee('86,50');
+        $this->put($edit, $payload)->assertForbidden();
+        $this->get(route('reports.exam-report.grade.history', [$subject, $student]))->assertOk()->assertSee('Perbaikan nilai rapor');
+
+        $controls = route('reports.exam-report.controls.update');
+        $this->actingAs($committee)->put($controls, ['types' => ['aas' => '0']])->assertForbidden();
+        $this->actingAs($admin)->put($controls, ['types' => ['aas' => '0']])->assertSessionHasNoErrors();
+        $this->actingAs($teacher)->put($edit, [...$payload, 'score' => 91])->assertSessionHasErrors('score');
+        $this->actingAs($homeroom)->get($print)->assertOk()->assertSee('86,50');
+        $this->actingAs($admin)->put($controls, ['types' => ['aas' => '1']])->assertSessionHasNoErrors();
+        $this->actingAs($teacher)->put($edit, ['action' => 'restore', 'reason' => 'Kembalikan hasil koreksi'])->assertSessionHasNoErrors();
+        $this->assertDatabaseCount('exam_report_grades', 0);
+        $this->assertDatabaseCount('exam_report_grade_changes', 2);
+        $this->assertSame('79.00', $attempt->fresh()->score);
     }
 
     private function makeContext(): array

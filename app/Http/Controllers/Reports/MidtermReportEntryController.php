@@ -117,6 +117,11 @@ class MidtermReportEntryController extends Controller
             ->all();
 
         DB::transaction(function () use ($validated, $studentIds, $assessmentSubject, $request, $reports, $objective): void {
+            $lockedSubject = AssessmentSubject::query()->lockForUpdate()->findOrFail($assessmentSubject->id);
+            abort_unless(app(MidtermReportAccess::class)->canManageSubject($request->user(), $lockedSubject), 403);
+            $reportGrades = app(\App\Services\Reports\ExamReportGrades::class);
+            $reportGrades->assertEntryEnabled($assessmentSubject->assessmentPeriod->type);
+            $priorResults = $assessmentSubject->midtermResults()->whereIn('student_id', $studentIds)->get()->keyBy('student_id');
             foreach ($studentIds as $studentId) {
                 $data = $validated['results'][$studentId] ?? null;
                 if (! $data || $data['score'] === null || $data['score'] === '') {
@@ -130,7 +135,7 @@ class MidtermReportEntryController extends Controller
                     $data['achieved_objectives'] ?? [],
                     $data['improvement_objectives'] ?? [],
                 );
-                MidtermSubjectResult::query()->updateOrCreate(
+                $result = MidtermSubjectResult::query()->updateOrCreate(
                     ['assessment_subject_id' => $assessmentSubject->id, 'student_id' => $studentId],
                     [
                         'score' => $score,
@@ -140,6 +145,11 @@ class MidtermReportEntryController extends Controller
                         'recorded_by_user_id' => $request->user()->id,
                     ],
                 );
+                $prior = $priorResults->get($studentId);
+                if ($prior === null || (float) $prior->score !== (float) $result->score || $prior->description !== $result->description) {
+                    $reportGrades->recordChange($assessmentSubject, $studentId, $request->user(),
+                        $prior?->score, $result->score, null, $prior?->description, $result->description, 'Entri Rapor ATS');
+                }
             }
         });
 
