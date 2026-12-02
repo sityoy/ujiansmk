@@ -7,6 +7,7 @@ use App\Enums\UserRole;
 use App\Http\Controllers\Controller;
 use App\Models\AssessmentPeriod;
 use App\Models\AssessmentSubject;
+use App\Models\AcademicYear;
 use App\Models\SchoolClass;
 use App\Models\SchoolProfile;
 use App\Models\Student;
@@ -14,6 +15,7 @@ use App\Services\Reports\ExamReportGrades;
 use App\Services\Reports\ExamReportObjectives;
 use App\Services\Reports\MidtermReportAccess;
 use App\Services\Reports\MidtermReportService;
+use App\Services\Reports\ReportCardComplements;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -32,18 +34,27 @@ class ExamReportController extends Controller
 
     public function index(Request $request): View
     {
-        $type = $request->validate(['type' => ['nullable', Rule::enum(AssessmentType::class)]])['type'] ?? AssessmentType::ASAS->value;
+        $filters = $request->validate([
+            'type' => ['nullable', Rule::enum(AssessmentType::class)],
+            'academic_year_id' => ['nullable', 'integer', 'exists:academic_years,id'],
+        ]);
+        $type = $filters['type'] ?? AssessmentType::ASAS->value;
+        $year = (int) ($filters['academic_year_id'] ?? 0);
         $user = $request->user();
         $scope = fn (Builder $query) => $query->when($user->role === UserRole::Teacher, fn (Builder $subjects) => $subjects
             ->where(fn (Builder $allowed) => $allowed->where('teacher_user_id', $user->id)
-                ->orWhereHas('schoolClass', fn (Builder $class) => $class->where('homeroom_teacher_user_id', $user->id))));
+                ->orWhereHas('schoolClass', fn (Builder $class) => $class->where('homeroom_teacher_user_id', $user->id))
+                ->orWhereHas('schoolClass.students.extracurriculars', fn (Builder $activity) => $activity
+                    ->where('coach_user_id', $user->id)->whereColumn('extracurriculars.academic_year_id', 'school_classes.academic_year_id'))));
         $periods = AssessmentPeriod::query()->where('type', $type)
+            ->when($year, fn (Builder $query) => $query->where('academic_year_id', $year))
             ->whereHas('assessmentSubjects', $scope)
             ->with(['academicYear', 'assessmentSubjects' => fn ($query) => $scope($query->getQuery())->with('schoolClass')])
             ->orderByDesc('starts_on')->paginateForDisplay()->withQueryString();
 
         return view('reports.exam-report.index', [
             'periods' => $periods, 'type' => $type, 'types' => AssessmentType::cases(), 'controls' => $this->grades->controls(),
+            'years' => AcademicYear::query()->orderByDesc('name')->get(['id', 'name']), 'year' => $year,
         ]);
     }
 
@@ -66,7 +77,7 @@ class ExamReportController extends Controller
         ])->header('Cache-Control', 'private, no-store');
     }
 
-    public function print(Request $request, AssessmentPeriod $assessmentPeriod, SchoolClass $schoolClass, ?Student $student = null): Response
+    public function print(Request $request, AssessmentPeriod $assessmentPeriod, SchoolClass $schoolClass, ReportCardComplements $complements, ?Student $student = null): Response
     {
         abort_unless($this->access->canPrint($request->user(), $schoolClass), 403);
         $report = $this->grades->build($assessmentPeriod, $schoolClass, studentId: $student?->id);
@@ -74,6 +85,7 @@ class ExamReportController extends Controller
 
         return response()->view('reports.exam-report.print', [
             ...$report, 'school' => $school, 'letterhead' => SchoolProfile::letterheadData($school),
+            'complements' => $complements->forStudents($assessmentPeriod, $report['rows']->pluck('student.id')),
         ])->header('Cache-Control', 'private, no-store');
     }
 

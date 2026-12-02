@@ -12,6 +12,7 @@ use App\Models\AssessmentSubject;
 use App\Models\Extracurricular;
 use App\Models\SchoolClass;
 use App\Models\Student;
+use App\Models\StudentReportPublication;
 use App\Models\Subject;
 use App\Models\User;
 use App\Models\Campus;
@@ -390,6 +391,60 @@ class MidtermReportEntryTest extends TestCase
         $this->get($print)->assertOk()->assertSee('pendampingan dalam menyajikan kesimpulan')->assertDontSee('Mengulas struktur teks');
         $this->get(route('reports.exam-report.show', [$period, $class, 'component' => $component->id]))
             ->assertOk()->assertSee('TP arsip');
+    }
+
+    public function test_rapor_reuses_class_data_and_publishes_only_a_snapshot_to_the_owning_student(): void
+    {
+        $this->withoutVite();
+        [$period, $class, $student, $component] = $this->makeContext();
+        $period->update(['type' => AssessmentType::ASAS]);
+        $teacher = User::factory()->create(['role' => UserRole::Teacher]);
+        $coach = User::factory()->create(['role' => UserRole::Teacher]);
+        $homeroom = User::factory()->create(['role' => UserRole::Teacher]);
+        $studentUser = User::factory()->create(['role' => UserRole::Student]);
+        $otherUser = User::factory()->create(['role' => UserRole::Student]);
+        $student->update(['user_id' => $studentUser->id]);
+        $other = $class->students()->create(['user_id' => $otherUser->id, 'student_number' => 'S-002', 'full_name' => 'Siswa Lain', 'is_active' => true]);
+        $class->update(['homeroom_teacher_user_id' => $homeroom->id]);
+        $component->update(['teacher_user_id' => $teacher->id]);
+        $activity = Extracurricular::create(['academic_year_id' => $period->academic_year_id, 'name' => 'Pramuka', 'coach_user_id' => $coach->id, 'is_active' => true]);
+        $activity->participants()->attach($student);
+        $edit = route('reports.exam-report.complements', [$period, $class]);
+        $publish = route('reports.exam-report.publication.update', [$period, $class, $student]);
+        $grade = route('reports.exam-report.grade.update', [$component, $student]);
+
+        $this->actingAs($coach)->get(route('reports.exam-report.index', ['academic_year_id' => $period->academic_year_id]))
+            ->assertOk()->assertSee($edit, false)->assertDontSee('Nilai dan TP');
+        $this->get($edit)->assertOk()->assertSee('Pramuka')->assertDontSee('Terbitkan untuk siswa');
+        $this->put(route('reports.midterm.extracurriculars.grades', [$period, $class, $activity]), [
+            'ratings' => [$student->id => ExtracurricularRating::Good->value],
+        ])->assertSessionHasNoErrors();
+
+        $this->actingAs($teacher)->put($publish, ['visible' => 1])->assertForbidden();
+        $this->actingAs($homeroom)->get($edit)->assertOk()->assertSee('Publikasi rapor siswa');
+        $this->put($publish, ['visible' => 1])->assertSessionHasErrors('visible');
+        $this->put(route('reports.midterm.attendance.update', [$period, $class]), [
+            'attendance' => [$student->id => ['sick_days' => 2, 'excused_days' => 1, 'unexcused_days' => 0, 'notes' => 'Catatan wali kelas siswa']],
+        ])->assertSessionHasNoErrors();
+        $this->actingAs($teacher)->put($grade, ['action' => 'adjust', 'score' => 88, 'reason' => 'Nilai rapor', 'description' => 'Capaian tersimpan'])
+            ->assertSessionHasNoErrors();
+        $this->actingAs($studentUser)->get(route('student.reports.index'))->assertOk()->assertSee('Belum ada rapor');
+
+        $this->actingAs($homeroom)->put($publish, ['visible' => 1])->assertSessionHasNoErrors();
+        $this->get(route('reports.exam-report.print', [$period, $class, $student]))
+            ->assertOk()->assertSee('Catatan wali kelas siswa')->assertSee('Pramuka')->assertDontSee($other->full_name);
+        $publication = StudentReportPublication::query()->sole();
+        $studentReport = route('student.reports.show', $publication);
+        $this->actingAs($otherUser)->get($studentReport)->assertNotFound();
+        $this->actingAs($studentUser)->get($studentReport)->assertOk()->assertHeader('Cache-Control', 'no-store, private')
+            ->assertSee('88,00')->assertSee('Catatan wali kelas siswa')->assertSee('Pramuka');
+
+        $this->actingAs($teacher)->put($grade, ['action' => 'adjust', 'score' => 95, 'reason' => 'Revisi berikutnya'])->assertSessionHasNoErrors();
+        $this->actingAs($studentUser)->get($studentReport)->assertOk()->assertSee('88,00')->assertDontSee('95,00');
+        $this->actingAs($homeroom)->put($publish, ['visible' => 0])->assertSessionHasNoErrors();
+        $this->actingAs($studentUser)->get($studentReport)->assertNotFound();
+        $this->actingAs($homeroom)->put($publish, ['visible' => 1])->assertSessionHasNoErrors();
+        $this->actingAs($studentUser)->get($studentReport)->assertOk()->assertSee('95,00');
     }
 
     private function makeContext(): array

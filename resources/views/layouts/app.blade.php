@@ -60,9 +60,10 @@
                 </a>
 
                 @if ($currentRole === 'student')
-                    <a href="{{ route('student.exams.index') }}" class="block rounded-xl px-4 py-3 {{ request()->routeIs('student.*') ? 'bg-cyan-400 text-slate-950 font-semibold' : 'text-slate-300 hover:bg-white/5' }}">
+                    <a href="{{ route('student.exams.index') }}" class="block rounded-xl px-4 py-3 {{ request()->routeIs('student.exams.*') ? 'bg-cyan-400 text-slate-950 font-semibold' : 'text-slate-300 hover:bg-white/5' }}">
                         Ujian saya
                     </a>
+                    <a href="{{ route('student.reports.index') }}" class="block rounded-xl px-4 py-3 {{ request()->routeIs('student.reports.*') ? 'bg-cyan-400 text-slate-950 font-semibold' : 'text-slate-300 hover:bg-white/5' }}">Rapor saya</a>
                 @else
                     @if (in_array($currentRole, ['super_admin', 'committee', 'principal'], true))
                         <details data-nav-group class="nav-group rounded-xl border border-white/10 bg-white/[0.025]" @if($masterOpen) open @endif>
@@ -113,6 +114,7 @@
                     @endif
 
                     @if (in_array($currentRole, ['super_admin', 'committee', 'principal', 'teacher'], true))
+                        <a href="{{ route('reports.exam-report.index') }}" class="block rounded-xl px-4 py-3 font-semibold {{ request()->routeIs('reports.exam-report.*') ? 'bg-cyan-400 text-slate-950' : 'text-slate-300 hover:bg-white/5' }}">Rapor</a>
                         <details data-nav-group class="nav-group rounded-xl border border-white/10 bg-white/[0.025]" @if($reportOpen) open @endif>
                             <summary class="flex cursor-pointer items-center justify-between gap-3 rounded-xl px-4 py-3 font-semibold {{ $reportOpen ? 'text-cyan-300' : 'text-slate-300' }}">
                                 <span>Laporan</span>
@@ -122,7 +124,6 @@
                                 @if (in_array($currentRole, ['super_admin', 'committee', 'teacher'], true))
                                     <a href="{{ route('reports.exam-results.index') }}" class="block rounded-lg px-3 py-2.5 {{ request()->routeIs('reports.exam-results.*') ? 'bg-cyan-400 text-slate-950 font-semibold' : 'text-slate-400 hover:bg-white/5 hover:text-white' }}">Hasil ujian</a>
                                 @endif
-                                <a href="{{ route('reports.exam-report.index') }}" class="block rounded-lg px-3 py-2.5 {{ request()->routeIs('reports.exam-report.*') ? 'bg-cyan-400 text-slate-950 font-semibold' : 'text-slate-400 hover:bg-white/5 hover:text-white' }}">Nilai Rapor ASAS</a>
                                 <a href="{{ route('reports.midterm.index') }}" class="block rounded-lg px-3 py-2.5 {{ request()->routeIs('reports.midterm.*') ? 'bg-cyan-400 text-slate-950 font-semibold' : 'text-slate-400 hover:bg-white/5 hover:text-white' }}">Rapor ATS</a>
                             </div>
                         </details>

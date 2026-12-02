@@ -15,6 +15,7 @@ use App\Http\Controllers\ParticipantMonitorLinkController;
 use App\Http\Controllers\Reports\MidtermReportController;
 use App\Http\Controllers\Reports\ExamResultController;
 use App\Http\Controllers\Reports\ExamReportController;
+use App\Http\Controllers\Reports\StudentReportPublicationController;
 use App\Http\Controllers\Reports\MidtermReportEntryController;
 use App\Http\Controllers\ScheduleRecapController;
 use App\Http\Controllers\SchedulingController;
@@ -89,6 +90,8 @@ Route::middleware(['auth', 'active'])->group(function (): void {
             ->name('student.')
             ->group(function (): void {
                 Route::get('/exams', [StudentExamController::class, 'index'])->name('exams.index');
+                Route::get('/rapor', [StudentReportPublicationController::class, 'index'])->name('reports.index');
+                Route::get('/rapor/{publication}', [StudentReportPublicationController::class, 'show'])->whereNumber('publication')->name('reports.show');
                 Route::post('/attendance/{assignment}', [StudentAttendanceController::class, 'store'])
                     ->middleware('throttle:10,1,attendance')
                     ->name('attendance.store');
@@ -323,6 +326,8 @@ Route::middleware(['auth', 'active'])->group(function (): void {
             Route::put('/mapel/{assessmentSubject}/siswa/{student}', [ExamReportController::class, 'updateGrade'])->name('grade.update');
             Route::get('/mapel/{assessmentSubject}/siswa/{student}/riwayat', [ExamReportController::class, 'history'])->name('grade.history');
             Route::get('/{assessmentPeriod}/{schoolClass}/cetak/{student?}', [ExamReportController::class, 'print'])->name('print');
+            Route::get('/{assessmentPeriod}/{schoolClass}/kelengkapan', [MidtermReportEntryController::class, 'editComplements'])->name('complements');
+            Route::put('/{assessmentPeriod}/{schoolClass}/siswa/{student}/publikasi', [StudentReportPublicationController::class, 'update'])->name('publication.update');
             Route::get('/{assessmentPeriod}/{schoolClass}', [ExamReportController::class, 'show'])->name('show');
         });
 

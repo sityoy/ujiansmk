@@ -14,6 +14,7 @@ use App\Models\MidtermAttendanceSummary;
 use App\Models\MidtermSubjectResult;
 use App\Models\SchoolClass;
 use App\Models\Student;
+use App\Models\StudentReportPublication;
 use App\Models\User;
 use App\Services\Reports\MidtermReportAccess;
 use App\Services\Reports\MidtermReportService;
@@ -33,11 +34,36 @@ class MidtermReportEntryController extends Controller
         MidtermReportAccess $access,
     ): View {
         $this->assertContext($assessmentPeriod, $schoolClass);
-        abort_unless($access->canView($request->user(), $assessmentPeriod, $schoolClass), 403);
 
-        $report = $reports->build($assessmentPeriod, $schoolClass);
+        return $this->entryView($request, $assessmentPeriod, $schoolClass, $reports, $access);
+    }
+
+    public function editComplements(
+        Request $request,
+        AssessmentPeriod $assessmentPeriod,
+        SchoolClass $schoolClass,
+        MidtermReportService $reports,
+        MidtermReportAccess $access,
+    ): View {
+        $this->assertSameYear($assessmentPeriod, $schoolClass);
+
+        return $this->entryView($request, $assessmentPeriod, $schoolClass, $reports, $access, complementsOnly: true);
+    }
+
+    private function entryView(
+        Request $request,
+        AssessmentPeriod $assessmentPeriod,
+        SchoolClass $schoolClass,
+        MidtermReportService $reports,
+        MidtermReportAccess $access,
+        bool $complementsOnly = false,
+    ): View {
+        abort_unless($access->canView($request->user(), $assessmentPeriod, $schoolClass), 403);
         $canConfigure = $access->canConfigure($request->user());
         $canPrint = $access->canPrint($request->user(), $schoolClass);
+        $report = $complementsOnly
+            ? $this->complementRows($assessmentPeriod, $schoolClass)
+            : $reports->build($assessmentPeriod, $schoolClass);
         $subjects = $report['subjects'];
         if (! $canConfigure && ! $canPrint) {
             $subjects = $subjects
@@ -62,6 +88,7 @@ class MidtermReportEntryController extends Controller
 
         return view('reports.midterm.edit', [
             ...$report,
+            'complementsOnly' => $complementsOnly,
             'subjects' => $subjects,
             'teachers' => User::query()->where('role', UserRole::Teacher)->where('is_active', true)->orderBy('name')->get(),
             'extracurriculars' => $extracurriculars,
@@ -82,6 +109,29 @@ class MidtermReportEntryController extends Controller
                 fn (Extracurricular $activity) => [$activity->id => $access->canManageExtracurricular($request->user(), $activity)],
             ),
         ]);
+    }
+
+    private function complementRows(AssessmentPeriod $period, SchoolClass $class): array
+    {
+        $students = $class->students()->where('is_active', true)->orderBy('full_name')->orderBy('id')->get();
+        $attendance = MidtermAttendanceSummary::query()->where('assessment_period_id', $period->id)
+            ->whereIn('student_id', $students->modelKeys())->get()->keyBy('student_id');
+        $publications = StudentReportPublication::query()->where('assessment_period_id', $period->id)
+            ->where('school_class_id', $class->id)->whereIn('student_id', $students->modelKeys())
+            ->pluck('published_at', 'student_id');
+
+        return [
+            'period' => $period,
+            'schoolClass' => $class->loadMissing('homeroomTeacher'),
+            'subjects' => collect(),
+            'rows' => $students->map(fn (Student $student) => [
+                'student' => $student,
+                'attendance' => $attendance->get($student->id) ?? new MidtermAttendanceSummary([
+                    'sick_days' => 0, 'excused_days' => 0, 'unexcused_days' => 0,
+                ]),
+                'published_at' => $publications->get($student->id),
+            ]),
+        ];
     }
 
     public function updateSubjectResults(
@@ -233,7 +283,7 @@ class MidtermReportEntryController extends Controller
         SchoolClass $schoolClass,
         MidtermReportAccess $access,
     ): RedirectResponse {
-        $this->assertContext($assessmentPeriod, $schoolClass);
+        $this->assertSameYear($assessmentPeriod, $schoolClass);
         abort_unless($access->canRecordAttendance($request->user(), $schoolClass), 403);
         $validated = $request->validate([
             'attendance' => ['required', 'array'],
@@ -273,7 +323,7 @@ class MidtermReportEntryController extends Controller
         SchoolClass $schoolClass,
         MidtermReportAccess $access,
     ): RedirectResponse {
-        $this->assertContext($assessmentPeriod, $schoolClass);
+        $this->assertSameYear($assessmentPeriod, $schoolClass);
         abort_unless($access->canConfigure($request->user()), 403);
         $validated = $request->validate([
             'name' => [
@@ -390,7 +440,13 @@ class MidtermReportEntryController extends Controller
 
     private function assertContext(AssessmentPeriod $period, SchoolClass $schoolClass): void
     {
-        abort_unless($period->type === AssessmentType::ATS && $period->academic_year_id === $schoolClass->academic_year_id, 404);
+        abort_unless($period->type === AssessmentType::ATS, 404);
+        $this->assertSameYear($period, $schoolClass);
+    }
+
+    private function assertSameYear(AssessmentPeriod $period, SchoolClass $schoolClass): void
+    {
+        abort_unless($period->academic_year_id === $schoolClass->academic_year_id, 404);
     }
 
     private function assertExtracurricularContext(
@@ -398,7 +454,7 @@ class MidtermReportEntryController extends Controller
         SchoolClass $schoolClass,
         Extracurricular $extracurricular,
     ): void {
-        $this->assertContext($period, $schoolClass);
+        $this->assertSameYear($period, $schoolClass);
         abort_unless($extracurricular->academic_year_id === $period->academic_year_id, 404);
     }
 }
