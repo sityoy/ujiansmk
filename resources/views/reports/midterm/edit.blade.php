@@ -10,8 +10,10 @@
     @endif
 
     <div class="flex flex-wrap items-center justify-between gap-3">
-        <a href="{{ $complementsOnly ? route('reports.exam-report.index', ['type' => $period->type->value]) : ($canPrint ? route('reports.midterm.show', [$period, $schoolClass]) : route('reports.midterm.index')) }}" class="text-sm text-cyan-300">← Kembali ke daftar rapor</a>
-        <p class="text-xs text-slate-500">Wali kelas: {{ $schoolClass->homeroomTeacher?->name ?? 'belum ditetapkan' }}</p>
+        <a href="{{ $complementsOnly ? route('reports.exam-report.index', ['type' => $period->type->value, 'academic_year_id' => $period->academic_year_id, 'semester' => $period->semester->value, 'section' => 'activities']) : ($canPrint ? route('reports.midterm.show', [$period, $schoolClass]) : route('reports.midterm.index')) }}" class="text-sm text-cyan-300">← Kembali ke daftar rapor</a>
+        @if ($canPrint)
+            <p class="text-xs text-slate-400">Wali kelas {{ $schoolClass->homeroomTeacher?->name ?? 'belum ditetapkan' }}</p>
+        @endif
     </div>
 
     @unless ($complementsOnly)
@@ -173,10 +175,13 @@
         @endforelse
     </section>
 
+    @if (!$complementsOnly || $canPrint)
     <section class="mt-8 rounded-3xl border border-amber-400/20 bg-amber-400/[0.035] p-6">
         @unless ($complementsOnly)<p class="text-xs font-semibold uppercase tracking-[0.18em] text-amber-300">03 · Wali Kelas</p>@endunless
         <h2 class="mt-2 text-xl font-semibold text-white">Ketidakhadiran dan catatan</h2>
-        @if ($canRecordAttendance)
+        @if ($canRecordAttendance && $complementsOnly)
+            @include('reports.exam-report.attendance-forms')
+        @elseif ($canRecordAttendance)
             <form method="POST" action="{{ route('reports.midterm.attendance.update', [$period, $schoolClass]) }}" class="mt-5">
                 @csrf @method('PUT')
                 <div class="overflow-x-auto"><table class="data-grid min-w-full text-left text-xs"><thead class="border-b border-white/10 text-slate-500"><tr><th class="px-3 py-3">Peserta Didik</th><th class="w-24 px-3 py-3">Sakit</th><th class="w-24 px-3 py-3">Izin</th><th class="w-32 px-3 py-3">Tanpa Ket.</th><th class="min-w-80 px-3 py-3">Catatan Wali Kelas</th></tr></thead><tbody class="divide-y divide-white/5">
@@ -192,6 +197,8 @@
         @endif
     </section>
 
+    @endif
+
     @if ($complementsOnly && $canPrint)
         <section class="mt-8 rounded-3xl border border-white/10 bg-white/[0.035] p-4 sm:p-6">
             <h2 class="text-xl font-semibold text-white">Publikasi rapor siswa</h2>
@@ -204,7 +211,7 @@
                             <p class="text-sm text-slate-400">{{ $row['published_at'] ? 'Terbit untuk siswa' : 'Belum tampil untuk siswa' }}</p>
                         </div>
                         <div class="flex flex-wrap gap-2">
-                            <a class="rounded-lg border border-white/10 px-3 py-2 text-sm text-cyan-300" href="{{ route('reports.exam-report.print', [$period, $schoolClass, $row['student']]) }}">Cetak</a>
+                            <a class="rounded-lg border border-white/10 px-3 py-2 text-sm text-cyan-300" href="{{ route('reports.exam-report.print-settings', [$period, $schoolClass, 'student_id' => $row['student']->id]) }}">Cetak</a>
                             @if ($canRecordAttendance)
                                 <form method="post" action="{{ route('reports.exam-report.publication.update', [$period, $schoolClass, $row['student']]) }}" class="flex flex-wrap gap-2">
                                     @csrf @method('put')

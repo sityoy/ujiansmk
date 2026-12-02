@@ -20,6 +20,7 @@ use App\Services\Reports\MidtermReportAccess;
 use App\Services\Reports\MidtermReportService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
@@ -44,10 +45,11 @@ class MidtermReportEntryController extends Controller
         SchoolClass $schoolClass,
         MidtermReportService $reports,
         MidtermReportAccess $access,
-    ): View {
+    ): Response {
         $this->assertSameYear($assessmentPeriod, $schoolClass);
 
-        return $this->entryView($request, $assessmentPeriod, $schoolClass, $reports, $access, complementsOnly: true);
+        return response($this->entryView($request, $assessmentPeriod, $schoolClass, $reports, $access, complementsOnly: true))
+            ->header('Cache-Control', 'private, no-store');
     }
 
     private function entryView(
@@ -62,7 +64,7 @@ class MidtermReportEntryController extends Controller
         $canConfigure = $access->canConfigure($request->user());
         $canPrint = $access->canPrint($request->user(), $schoolClass);
         $report = $complementsOnly
-            ? $this->complementRows($assessmentPeriod, $schoolClass)
+            ? $this->complementRows($assessmentPeriod, $schoolClass, $canPrint)
             : $reports->build($assessmentPeriod, $schoolClass);
         $subjects = $report['subjects'];
         if (! $canConfigure && ! $canPrint) {
@@ -73,10 +75,14 @@ class MidtermReportEntryController extends Controller
 
         $extracurriculars = Extracurricular::query()
             ->where('academic_year_id', $assessmentPeriod->academic_year_id)
+            ->when($complementsOnly && ! $canPrint, fn ($query) => $query
+                ->where('coach_user_id', $request->user()->id)
+                ->whereHas('participants', fn ($students) => $students->where('school_class_id', $schoolClass->id)))
             ->with([
                 'coach',
                 'participants' => fn ($query) => $query->where('school_class_id', $schoolClass->id),
-                'grades' => fn ($query) => $query->where('assessment_period_id', $assessmentPeriod->id),
+                'grades' => fn ($query) => $query->where('assessment_period_id', $assessmentPeriod->id)
+                    ->whereHas('student', fn ($student) => $student->where('school_class_id', $schoolClass->id)),
             ])
             ->orderBy('name')
             ->get();
@@ -86,11 +92,15 @@ class MidtermReportEntryController extends Controller
                 ->values();
         }
 
+        abort_if($complementsOnly && ! $canPrint && $extracurriculars->isEmpty(), 403);
+
         return view('reports.midterm.edit', [
             ...$report,
             'complementsOnly' => $complementsOnly,
             'subjects' => $subjects,
-            'teachers' => User::query()->where('role', UserRole::Teacher)->where('is_active', true)->orderBy('name')->get(),
+            'teachers' => $canConfigure
+                ? User::query()->where('role', UserRole::Teacher)->where('is_active', true)->orderBy('name')->get()
+                : collect(),
             'extracurriculars' => $extracurriculars,
             'ratings' => ExtracurricularRating::cases(),
             'canConfigure' => $canConfigure,
@@ -111,8 +121,12 @@ class MidtermReportEntryController extends Controller
         ]);
     }
 
-    private function complementRows(AssessmentPeriod $period, SchoolClass $class): array
+    private function complementRows(AssessmentPeriod $period, SchoolClass $class, bool $canPrint): array
     {
+        if (! $canPrint) {
+            return ['period' => $period, 'schoolClass' => $class, 'subjects' => collect(), 'rows' => collect()];
+        }
+
         $students = $class->students()->where('is_active', true)->orderBy('full_name')->orderBy('id')->get();
         $attendance = MidtermAttendanceSummary::query()->where('assessment_period_id', $period->id)
             ->whereIn('student_id', $students->modelKeys())->get()->keyBy('student_id');
@@ -291,6 +305,9 @@ class MidtermReportEntryController extends Controller
             'attendance.*.excused_days' => ['required', 'integer', 'between:0,366'],
             'attendance.*.unexcused_days' => ['required', 'integer', 'between:0,366'],
             'attendance.*.notes' => ['nullable', 'string', 'max:1000'],
+            'attendance.*.co_curricular' => ['nullable', 'string', 'max:1000'],
+            'attendance.*.promotion_note' => ['nullable', 'string', 'max:255'],
+            'attendance.*.parent_feedback' => ['nullable', 'string', 'max:1000'],
         ]);
         $studentIds = Student::query()->where('school_class_id', $schoolClass->id)->where('is_active', true)->pluck('id');
 
@@ -307,7 +324,8 @@ class MidtermReportEntryController extends Controller
                         'sick_days' => $data['sick_days'],
                         'excused_days' => $data['excused_days'],
                         'unexcused_days' => $data['unexcused_days'],
-                        'notes' => trim((string) ($data['notes'] ?? '')) ?: null,
+                        'notes' => $data['notes'] ?? null,
+                        ...array_intersect_key($data, array_flip(['co_curricular', 'promotion_note', 'parent_feedback'])),
                         'recorded_by_user_id' => $request->user()->id,
                     ],
                 );

@@ -1,79 +1,85 @@
 @extends('layouts.app')
 @section('title', 'Nilai Rapor '.$period->type->label())
 @section('heading', $period->name.' · '.$schoolClass->name)
+@section('eyebrow', match($section) {
+    'objectives' => 'Tujuan Pembelajaran',
+    'entry' => 'Input Nilai',
+    'saved' => 'Nilai Tersimpan',
+    'status' => 'Cek Penilaian',
+    default => 'Rapor',
+})
 
 @section('content')
     @php
         $activeSubject = $subjectId ? $subjects->first() : null;
         $subjectTeacher = $activeSubject && $activeSubject->teacher_user_id === auth()->id() && auth()->user()->role === \App\Enums\UserRole::Teacher;
-        $canEditGrade = $entryEnabled && ($subjectTeacher || $canConfigure);
+        $canEditGrade = $entryEnabled && in_array($section, ['overview', 'entry'], true) && ($subjectTeacher || $canConfigure);
         $objectiveService = app(\App\Services\Reports\ExamReportObjectives::class);
         $formatScore = fn ($score) => $score === null ? '—' : number_format((float) $score, 2, ',', '.');
     @endphp
-    <div class="flex flex-wrap justify-between gap-3">
-        <a class="py-2 text-sm text-cyan-300" href="{{ route('reports.exam-report.index', ['type' => $period->type->value]) }}">← Daftar periode</a>
-        <a class="py-2 text-sm text-cyan-300" href="{{ route('reports.exam-report.complements', [$period, $schoolClass]) }}">Kelengkapan rapor</a>
-        @if ($canPrint && $rows->isNotEmpty())
-            <a class="rounded-xl border border-cyan-400/30 px-4 py-2.5 text-sm font-semibold text-cyan-300" href="{{ route('reports.exam-report.print', [$period, $schoolClass]) }}">Cetak / Simpan PDF satu kelas</a>
+    <div class="flex flex-wrap items-center justify-between gap-3">
+        <a class="py-2 text-sm font-medium text-cyan-300" href="{{ route('reports.exam-report.index', ['type' => $period->type->value, 'academic_year_id' => $period->academic_year_id, 'semester' => $period->semester->value, 'section' => $section]) }}">← Pilih kelas</a>
+        @if ($canPrint && $section === 'overview')
+            <div class="flex flex-wrap gap-2">
+                <a class="rounded-lg border border-cyan-400/30 px-3 py-2 text-sm font-semibold text-cyan-300" href="{{ route('reports.exam-report.print-settings', [$period, $schoolClass]) }}">Cetak nilai</a>
+                <a class="rounded-lg border border-white/10 px-3 py-2 text-sm font-semibold text-cyan-300" href="{{ route('reports.exam-report.print-settings', [$period, $schoolClass, 'document' => 'ledger']) }}">Leger rapor</a>
+                <a class="rounded-lg border border-white/10 px-3 py-2 text-sm font-semibold text-cyan-300" href="{{ route('reports.exam-report.complements', [$period, $schoolClass]) }}">Kelengkapan rapor</a>
+            </div>
         @endif
     </div>
+    @php
+        $mayEnter = auth()->user()->role !== \App\Enums\UserRole::Teacher
+            || $subjectOptions->contains('teacher_user_id', auth()->id());
+        $modes = array_filter([
+            'objectives' => $mayEnter ? 'Tujuan Pembelajaran' : null,
+            'entry' => $mayEnter ? 'Input Nilai' : null,
+            'saved' => 'Nilai Tersimpan',
+            'status' => 'Cek Penilaian',
+        ]);
+    @endphp
+    <nav aria-label="Menu penilaian kelas" class="mt-3 flex flex-wrap gap-2">
+        @foreach ($modes as $key => $label)
+            @php($retainSubject = $activeSubject && (!in_array($key, ['entry', 'objectives'], true) || $subjectTeacher || $canConfigure))
+            <a class="rounded-lg px-3 py-2 text-sm font-semibold {{ $section === $key ? 'bg-cyan-400 text-slate-950' : 'border border-white/10 text-cyan-300' }}"
+               @if($section === $key) aria-current="page" @endif
+               href="{{ route('reports.exam-report.show', [$period, $schoolClass, 'section' => $key, 'component' => $retainSubject ? $subjectId : null]) }}">{{ $label }}</a>
+        @endforeach
+    </nav>
     @if ($errors->any())
         <div role="alert" class="mt-3 rounded-xl border border-rose-400/30 p-3 text-rose-300">{{ $errors->first() }}</div>
     @endif
-    @if (!$entryEnabled)
+    @if (!$entryEnabled && in_array($section, ['overview', 'entry'], true))
         <p class="mt-3 text-sm text-amber-300">Pengisian dan perubahan nilai sedang ditutup oleh Super Admin.</p>
     @endif
     <section class="mt-4 rounded-2xl border border-white/10 bg-white/[0.035] p-4 sm:p-6">
         <form class="flex flex-wrap items-end gap-3">
+            <input type="hidden" name="section" value="{{ $section }}">
             <label class="min-w-0 text-sm text-slate-300">Mata pelajaran
                 <select name="component" class="mt-1 block w-full max-w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2.5">
-                    <option value="">Semua mapel yang dapat diakses</option>
+                    @if (!in_array($section, ['entry', 'objectives'], true))
+                        <option value="">Semua mapel yang dapat diakses</option>
+                    @endif
                     @foreach ($subjectOptions as $subject)
                         <option value="{{ $subject->id }}" @selected((int) $subjectId === $subject->id)>{{ $subject->subject->name }}</option>
                     @endforeach
                 </select>
             </label>
-            <button class="rounded-xl bg-cyan-400 px-4 py-2.5 font-semibold text-slate-950">Tampilkan</button>
+            @if (in_array($section, ['overview', 'entry', 'saved'], true))
+                <label class="min-w-0 text-sm text-slate-300">Cari siswa
+                    <input type="search" name="q" value="{{ $search }}" maxlength="100" placeholder="Nama, NIS, atau NISN" class="mt-1 block w-full rounded-lg border border-white/10 bg-slate-950 px-3 py-2">
+                </label>
+            @endif
+            <button class="rounded-lg bg-cyan-400 px-4 py-2 text-sm font-semibold text-slate-950">Tampilkan</button>
         </form>
-        @if (!$activeSubject)
-            <p class="mt-3 text-sm text-slate-400">Pilih satu mapel untuk melihat nilai ujian, nilai rapor, tujuan pembelajaran, dan riwayat perubahan.</p>
-        @else
-            <div class="mt-4 grid gap-4 lg:grid-cols-2">
-                <div class="min-w-0 rounded-xl border border-white/10 p-4">
-                    <h2 class="font-semibold text-white">Tujuan pembelajaran</h2>
-                    @if ($subjectTeacher)
-                        <p class="mt-1 text-sm text-slate-400">Tulis satu TP per baris.@if ($period->type !== \App\Enums\AssessmentType::ATS) Daftar ini dipakai untuk mapel, tingkat, dan periode yang sama.@endif</p>
-                        <form method="post" action="{{ route('reports.exam-report.objective.update', $activeSubject) }}" class="mt-3 space-y-3">
-                            @csrf @method('put')
-                            <textarea aria-label="Tujuan pembelajaran" name="learning_objective" required rows="4" maxlength="{{ $period->type === \App\Enums\AssessmentType::ATS ? 4000 : 12000 }}" class="w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2">{{ implode("\n", $learningObjectives) }}</textarea>
-                            <button class="rounded-lg border border-cyan-400/30 px-3 py-2 text-sm text-cyan-300">Simpan TP</button>
-                        </form>
-                    @else
-                        <ul class="mt-2 space-y-1 text-sm text-slate-300">
-                            @forelse ($learningObjectives as $objective)
-                                <li class="break-words">{{ $loop->iteration }}. {{ $objective }}</li>
-                            @empty
-                                <li>Belum diisi oleh guru pengampu.</li>
-                            @endforelse
-                        </ul>
-                    @endif
-                </div>
-                <div class="min-w-0 rounded-xl border border-white/10 p-4">
-                    <h2 class="font-semibold text-white">Kelompok mata pelajaran</h2>
-                    @if ($canConfigure)
-                        <form method="post" action="{{ route('reports.exam-report.group.update', $activeSubject) }}" class="mt-3 space-y-3">
-                            @csrf @method('put')
-                            <input aria-label="Kelompok mata pelajaran" name="report_group" maxlength="100" placeholder="Umum" value="{{ $activeSubject->report_group }}" class="w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2">
-                            <p class="text-sm text-slate-400">Pengaturan ini berlaku untuk mapel yang sama pada seluruh kelas dalam periode ini.</p>
-                            <button class="rounded-lg border border-cyan-400/30 px-3 py-2 text-sm text-cyan-300">Simpan kelompok</button>
-                        </form>
-                    @else
-                        <p class="mt-2 break-words text-sm text-slate-300">{{ $activeSubject->report_group ?: 'Umum' }}</p>
-                    @endif
-                </div>
-            </div>
+        @if ($activeSubject && in_array($section, ['overview', 'objectives'], true))
+            @include('reports.exam-report.objectives')
+        @elseif (!$activeSubject && $section === 'overview')
+            <p class="mt-3 text-sm text-slate-400">Pilih satu mapel untuk melihat nilai, tujuan pembelajaran, dan riwayat perubahan.</p>
         @endif
     </section>
+    @if ($section === 'status')
+        @include('reports.exam-report.status')
+    @elseif ($section !== 'objectives')
     <div class="mt-5 rounded-2xl border border-white/10">
         <div class="overflow-x-auto exam-data-scroll" tabindex="0" role="region" aria-label="Daftar nilai rapor">
             <table class="data-grid exam-report-table min-w-full text-left text-sm">
@@ -131,16 +137,18 @@
                             <td class="px-4 py-3">{{ $formatScore($row['average']) }} @if (!$row['complete'] && $row['average'] !== null)<span class="text-xs text-amber-300">Sementara</span>@endif</td>
                         @endif
                         @if ($canPrint)
-                            <td class="px-4 py-3"><a class="text-cyan-300" href="{{ route('reports.exam-report.print', [$period, $schoolClass, $student]) }}">Rapor siswa</a></td>
+                            <td class="px-4 py-3"><a class="text-cyan-300" href="{{ route('reports.exam-report.print-settings', [$period, $schoolClass, 'student_id' => $student->id]) }}">Rapor siswa</a></td>
                         @endif
                     </tr>
                 @empty
-                    <tr><td colspan="7" class="px-4 py-8 text-center text-slate-400">Belum ada peserta aktif di kelas ini.</td></tr>
+                    <tr><td colspan="7" class="px-4 py-8 text-center text-slate-400">Tidak ada siswa yang cocok.</td></tr>
                 @endforelse
                 </tbody>
             </table>
         </div>
     </div>
+    @endif
+    @if ($canEditGrade)
     <script>
         document.addEventListener('change', (event) => {
             const checkbox = event.target.closest('input[data-report-objective]');
@@ -150,4 +158,5 @@
             });
         });
     </script>
+    @endif
 @endsection

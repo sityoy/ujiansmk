@@ -27,7 +27,7 @@
     @php($currentRole = auth()->user()->role->value)
     @php($masterOpen = request()->routeIs('settings.school.*', 'academic.*', 'users.*', 'scheduling.campuses.*'))
     @php($examOpen = request()->routeIs('scheduling.*', 'tryouts.*', 'question-bank.*', 'trial-question-banks.*', 'grading.*', 'operations.*', 'attendance.*') && !request()->routeIs('scheduling.campuses.*'))
-    @php($reportOpen = request()->routeIs('reports.*'))
+    @php($reportOpen = request()->routeIs('reports.exam-results.*'))
 
     <div class="app-shell min-h-screen">
         <div data-sidebar-overlay class="app-sidebar-overlay" aria-hidden="true"></div>
@@ -114,19 +114,18 @@
                     @endif
 
                     @if (in_array($currentRole, ['super_admin', 'committee', 'principal', 'teacher'], true))
-                        <a href="{{ route('reports.exam-report.index') }}" class="block rounded-xl px-4 py-3 font-semibold {{ request()->routeIs('reports.exam-report.*') ? 'bg-cyan-400 text-slate-950' : 'text-slate-300 hover:bg-white/5' }}">Rapor</a>
-                        <details data-nav-group class="nav-group rounded-xl border border-white/10 bg-white/[0.025]" @if($reportOpen) open @endif>
-                            <summary class="flex cursor-pointer items-center justify-between gap-3 rounded-xl px-4 py-3 font-semibold {{ $reportOpen ? 'text-cyan-300' : 'text-slate-300' }}">
-                                <span>Laporan</span>
-                                <svg class="nav-chevron size-4 shrink-0" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="m6 8 4 4 4-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                            </summary>
-                            <div class="space-y-1 border-t border-white/10 p-2">
-                                @if (in_array($currentRole, ['super_admin', 'committee', 'teacher'], true))
+                        <a href="{{ route('reports.exam-report.index') }}" class="block rounded-xl px-4 py-3 font-semibold {{ request()->routeIs('reports.exam-report.*', 'reports.midterm.*') ? 'bg-cyan-400 text-slate-950' : 'text-slate-300 hover:bg-white/5' }}">Rapor</a>
+                        @if (in_array($currentRole, ['super_admin', 'committee', 'teacher'], true))
+                            <details data-nav-group class="nav-group rounded-xl border border-white/10 bg-white/[0.025]" @if($reportOpen) open @endif>
+                                <summary class="flex cursor-pointer items-center justify-between gap-3 rounded-xl px-4 py-3 font-semibold {{ $reportOpen ? 'text-cyan-300' : 'text-slate-300' }}">
+                                    <span>Laporan</span>
+                                    <svg class="nav-chevron size-4 shrink-0" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="m6 8 4 4 4-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                                </summary>
+                                <div class="space-y-1 border-t border-white/10 p-2">
                                     <a href="{{ route('reports.exam-results.index') }}" class="block rounded-lg px-3 py-2.5 {{ request()->routeIs('reports.exam-results.*') ? 'bg-cyan-400 text-slate-950 font-semibold' : 'text-slate-400 hover:bg-white/5 hover:text-white' }}">Hasil ujian</a>
-                                @endif
-                                <a href="{{ route('reports.midterm.index') }}" class="block rounded-lg px-3 py-2.5 {{ request()->routeIs('reports.midterm.*') ? 'bg-cyan-400 text-slate-950 font-semibold' : 'text-slate-400 hover:bg-white/5 hover:text-white' }}">Rapor ATS</a>
-                            </div>
-                        </details>
+                                </div>
+                            </details>
+                        @endif
                     @endif
                 @endif
             </nav>
