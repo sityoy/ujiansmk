@@ -12,6 +12,7 @@
     @endphp
     <div class="flex flex-wrap justify-between gap-3">
         <a class="py-2 text-sm text-cyan-300" href="{{ route('reports.exam-report.index', ['type' => $period->type->value]) }}">← Daftar periode</a>
+        <a class="py-2 text-sm text-cyan-300" href="{{ route('reports.exam-report.complements', [$period, $schoolClass]) }}">Kelengkapan rapor</a>
         @if ($canPrint && $rows->isNotEmpty())
             <a class="rounded-xl border border-cyan-400/30 px-4 py-2.5 text-sm font-semibold text-cyan-300" href="{{ route('reports.exam-report.print', [$period, $schoolClass]) }}">Cetak / Simpan PDF satu kelas</a>
         @endif

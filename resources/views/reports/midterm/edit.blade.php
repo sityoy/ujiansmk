@@ -1,7 +1,7 @@
 @extends('layouts.app')
 
-@section('title', 'Kelola Rapor ATS '.$schoolClass->name)
-@section('eyebrow', 'Entri Rapor ATS')
+@section('title', ($complementsOnly ? 'Kelengkapan Rapor ' : 'Kelola Rapor ATS ').$schoolClass->name)
+@section('eyebrow', $complementsOnly ? 'Kelengkapan Rapor' : 'Entri Rapor ATS')
 @section('heading', $schoolClass->name.' · '.$period->name)
 
 @section('content')
@@ -10,10 +10,11 @@
     @endif
 
     <div class="flex flex-wrap items-center justify-between gap-3">
-        <a href="{{ $canPrint ? route('reports.midterm.show', [$period, $schoolClass]) : route('reports.midterm.index') }}" class="text-sm text-cyan-300">← Kembali ke daftar rapor</a>
+        <a href="{{ $complementsOnly ? route('reports.exam-report.index', ['type' => $period->type->value]) : ($canPrint ? route('reports.midterm.show', [$period, $schoolClass]) : route('reports.midterm.index')) }}" class="text-sm text-cyan-300">← Kembali ke daftar rapor</a>
         <p class="text-xs text-slate-500">Wali kelas: {{ $schoolClass->homeroomTeacher?->name ?? 'belum ditetapkan' }}</p>
     </div>
 
+    @unless ($complementsOnly)
     <section class="mt-6 rounded-3xl border border-cyan-400/20 bg-cyan-400/[0.045] p-6">
         <p class="text-xs font-semibold uppercase tracking-[0.18em] text-cyan-300">Alur Pengisian</p>
         <h2 class="mt-2 text-xl font-semibold text-white">Data rapor dibagi sesuai tugas guru</h2>
@@ -107,10 +108,11 @@
             <p class="rounded-2xl border border-dashed border-white/10 p-6 text-sm text-slate-500">Belum ada mata pelajaran pada periode dan kelas ini.</p>
         @endforelse
     </section>
+    @endunless
 
     <section class="mt-8 space-y-4">
         <div>
-            <p class="text-xs font-semibold uppercase tracking-[0.18em] text-emerald-300">02 · Ekstrakurikuler</p>
+            @unless ($complementsOnly)<p class="text-xs font-semibold uppercase tracking-[0.18em] text-emerald-300">02 · Ekstrakurikuler</p>@endunless
             <h2 class="mt-2 text-xl font-semibold text-white">Peserta dan nilai pembina</h2>
         </div>
 
@@ -172,7 +174,7 @@
     </section>
 
     <section class="mt-8 rounded-3xl border border-amber-400/20 bg-amber-400/[0.035] p-6">
-        <p class="text-xs font-semibold uppercase tracking-[0.18em] text-amber-300">03 · Wali Kelas</p>
+        @unless ($complementsOnly)<p class="text-xs font-semibold uppercase tracking-[0.18em] text-amber-300">03 · Wali Kelas</p>@endunless
         <h2 class="mt-2 text-xl font-semibold text-white">Ketidakhadiran dan catatan</h2>
         @if ($canRecordAttendance)
             <form method="POST" action="{{ route('reports.midterm.attendance.update', [$period, $schoolClass]) }}" class="mt-5">
@@ -189,6 +191,37 @@
             <p class="mt-4 text-sm text-slate-500">Bagian ini hanya dapat diisi oleh wali kelas yang ditetapkan, panitia, atau super admin.</p>
         @endif
     </section>
+
+    @if ($complementsOnly && $canPrint)
+        <section class="mt-8 rounded-3xl border border-white/10 bg-white/[0.035] p-4 sm:p-6">
+            <h2 class="text-xl font-semibold text-white">Publikasi rapor siswa</h2>
+            <p class="mt-2 text-sm text-slate-400">Simpan kelengkapan dan pastikan semua nilai mapel terisi sebelum menerbitkan. Terbitkan kembali setelah memperbarui nilai atau kelengkapan.</p>
+            <ul class="mt-4 divide-y divide-white/10">
+                @forelse ($rows as $row)
+                    <li class="flex flex-wrap items-center justify-between gap-3 py-3">
+                        <div>
+                            <p class="font-medium text-white">{{ $row['student']->full_name }}</p>
+                            <p class="text-sm text-slate-400">{{ $row['published_at'] ? 'Terbit untuk siswa' : 'Belum tampil untuk siswa' }}</p>
+                        </div>
+                        <div class="flex flex-wrap gap-2">
+                            <a class="rounded-lg border border-white/10 px-3 py-2 text-sm text-cyan-300" href="{{ route('reports.exam-report.print', [$period, $schoolClass, $row['student']]) }}">Cetak</a>
+                            @if ($canRecordAttendance)
+                                <form method="post" action="{{ route('reports.exam-report.publication.update', [$period, $schoolClass, $row['student']]) }}" class="flex flex-wrap gap-2">
+                                    @csrf @method('put')
+                                    <button name="visible" value="1" class="rounded-lg bg-cyan-400 px-3 py-2 text-sm font-semibold text-slate-950">{{ $row['published_at'] ? 'Perbarui rapor terbit' : 'Terbitkan untuk siswa' }}</button>
+                                    @if ($row['published_at'])
+                                        <button name="visible" value="0" class="rounded-lg border border-white/10 px-3 py-2 text-sm text-slate-300">Sembunyikan</button>
+                                    @endif
+                                </form>
+                            @endif
+                        </div>
+                    </li>
+                @empty
+                    <li class="py-3 text-sm text-slate-400">Belum ada siswa aktif.</li>
+                @endforelse
+            </ul>
+        </section>
+    @endif
 
     <script>
         document.querySelectorAll('[data-learning-outcome-form]').forEach((form) => {

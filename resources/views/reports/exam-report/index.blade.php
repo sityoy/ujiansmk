@@ -1,11 +1,22 @@
 @extends('layouts.app')
-@section('title', 'Nilai Rapor ASAS')
-@section('heading', 'Nilai Rapor ASAS')
+@section('title', 'Rapor')
+@section('heading', 'Rapor')
 
 @section('content')
     <section class="rounded-2xl border border-white/10 bg-white/[0.035] p-4 sm:p-6">
-        <h2 class="text-lg font-semibold text-white">Periode penilaian</h2>
+        <div class="flex flex-wrap items-center justify-between gap-3">
+            <h2 class="text-lg font-semibold text-white">Nilai Rapor {{ \App\Enums\AssessmentType::from($type)->label() }}</h2>
+            <a class="text-sm text-cyan-300" href="{{ route('reports.midterm.index') }}">Buka Rapor ATS</a>
+        </div>
         <form class="mt-4 flex flex-wrap items-end gap-3">
+            <label class="text-sm text-slate-300">Tahun ajaran
+                <select name="academic_year_id" class="mt-1 block rounded-xl border border-white/10 bg-slate-950 px-3 py-2.5">
+                    <option value="">Semua tahun</option>
+                    @foreach ($years as $option)
+                        <option value="{{ $option->id }}" @selected($year === $option->id)>{{ $option->name }}</option>
+                    @endforeach
+                </select>
+            </label>
             <label class="text-sm text-slate-300">Jenis ujian
                 <select name="type" class="mt-1 block rounded-xl border border-white/10 bg-slate-950 px-3 py-2.5">
                     @foreach ($types as $option)
@@ -23,9 +34,19 @@
                 <article class="rounded-xl border border-white/10 p-4">
                     <h3 class="font-semibold text-white">{{ $period->name }}</h3>
                     <p class="mt-1 text-sm text-slate-400">{{ $period->academicYear->name }} · {{ $period->semester === \App\Enums\Semester::Odd ? 'Ganjil' : 'Genap' }}</p>
-                    <div class="mt-3 flex flex-wrap gap-2">
-                        @foreach ($period->assessmentSubjects->pluck('schoolClass')->filter()->unique('id')->sortBy('name', SORT_NATURAL) as $class)
-                            <a class="rounded-lg border border-cyan-400/25 px-3 py-2 text-sm text-cyan-300" href="{{ route('reports.exam-report.show', [$period, $class]) }}">{{ $class->name }}</a>
+                    <div class="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                        @foreach ($period->assessmentSubjects->groupBy('school_class_id')->sortBy(fn ($subjects) => $subjects->first()->schoolClass->name, SORT_NATURAL) as $subjects)
+                            @php($class = $subjects->first()->schoolClass)
+                            @php($access = app(\App\Services\Reports\MidtermReportAccess::class))
+                            <div class="rounded-xl border border-white/10 px-3 py-3">
+                                <p class="font-medium text-white">{{ $class->name }}</p>
+                                <div class="mt-2 flex flex-wrap gap-x-4 gap-y-2 text-sm">
+                                    @if ($access->canPrint(auth()->user(), $class) || $subjects->contains('teacher_user_id', auth()->id()))
+                                        <a class="text-cyan-300" href="{{ route('reports.exam-report.show', [$period, $class]) }}">Nilai dan TP</a>
+                                    @endif
+                                    <a class="text-cyan-300" href="{{ route('reports.exam-report.complements', [$period, $class]) }}">Kelengkapan</a>
+                                </div>
+                            </div>
                         @endforeach
                     </div>
                 </article>
