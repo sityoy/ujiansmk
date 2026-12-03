@@ -33,7 +33,8 @@ function setup({ supported = true, denied = false, initiallyLocked = false, stor
         doc.fullscreenElement = doc.documentElement;
         doc.listeners.fullscreenchange();
     }, style: {}, dataset: {} };
-    const page = { nodes, doc, win, posts: [], fail: false, hang: false, storage, state: {
+    const navigator = { deviceMemory: memory, hardwareConcurrency: 8, onLine: true };
+    const page = { nodes, doc, win, navigator, posts: [], requests: [], fail: false, hang: false, storage, state: {
         status: 'in_progress', locked: initiallyLocked, enabled: true, violations: initiallyLocked ? limit : 0, limit,
         deadline: '2026-09-04T11:00:00Z', server_time: '2026-09-04T10:00:00Z',
     } };
@@ -42,18 +43,24 @@ function setup({ supported = true, denied = false, initiallyLocked = false, stor
     const timeouts = new Map();
     win.crypto = oldBrowser ? {getRandomValues(bytes) { bytes.fill(1); bytes[0] = ++sequence; return bytes; }}
         : {randomUUID: () => `00000000-0000-4000-8000-${String(++sequence).padStart(12, '0')}`};
-    vm.runInNewContext(script, { document: doc, window: win, navigator: {deviceMemory: memory, hardwareConcurrency: 8}, Uint8Array, performance: { now: () => 0 },
+    const math = Object.create(Math);
+    math.random = () => 0;
+    vm.runInNewContext(script, { document: doc, window: win, navigator, Math: math, Uint8Array, performance: { now: () => 0 },
         localStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) },
         crypto: { randomUUID: () => `00000000-0000-4000-8000-${String(++sequence).padStart(12, '0')}` },
         Event: class { constructor(type) { this.type = type; } },
         setInterval: () => {},
-        setTimeout: fakeTimeouts ? (callback, ms) => { const id = Symbol(); timeouts.set(id, {callback, ms}); return id; } : setTimeout,
+        setTimeout: fakeTimeouts ? (callback, ms) => { const id = Symbol(); timeouts.set(id, {callback, ms}); return id; }
+            : (callback, ms) => setTimeout(callback, ms).unref(),
         clearTimeout: fakeTimeouts ? id => timeouts.delete(id) : clearTimeout,
         AbortController: oldBrowser ? undefined : AbortController,
         fetch: async (url, options) => {
+            page.requests.push(url);
             if (page.hang) return new Promise(() => {});
             if (url === '/events') page.posts.push(JSON.parse(options.body));
             if (page.fail) throw Error('offline');
+            if (page.httpError) return { ok: false, status: page.httpError, headers: { get: () => page.retryAfter } };
+            if (page.redirected) return { ok: true, redirected: true };
             if (url === '/events') {
                 const event = JSON.parse(options.body);
                 if (!processed.has(event.event_id)) {
@@ -64,9 +71,10 @@ function setup({ supported = true, denied = false, initiallyLocked = false, stor
                     }
                 }
             }
-            return { ok: true, json: async () => ({ ...page.state }) };
+            return { ok: true, json: async () => page.invalidState ? {} : ({ ...page.state }) };
         },
     });
+    page.timers = () => [...timeouts.values()].map(timer => timer.ms);
     page.fireTimeout = ms => { for (const [id, timeout] of timeouts) { if (timeout.ms === ms) { timeouts.delete(id); timeout.callback(); } } };
     page.enter = () => nodes['security-continue'].listeners.click();
     page.setFocus = value => { focused = value; };
@@ -83,6 +91,7 @@ test('fullscreen and hidden signals from one departure are only sent once', asyn
     page.doc.listeners.fullscreenchange();
     await settle();
     assert.equal(page.posts.length, 1);
+    assert.deepEqual(page.requests, ['/state', '/events']);
     assert.equal(page.state.violations, 1);
     assert.equal(page.win.examSecurity.isBlocked(), true);
 });
@@ -367,4 +376,117 @@ test('network timeouts on older browsers can be retried without counting a viola
     page.hang = false;
     await page.enter();
     assert.equal(page.win.examSecurity.isBlocked(), false);
+});
+
+test('a waiting student makes no periodic requests until they enter exam mode', async () => {
+    const page = setup({ fakeTimeouts: true });
+    page.win.listeners.online();
+    page.doc.listeners.visibilitychange();
+    assert.deepEqual(page.requests, []);
+    assert.deepEqual(page.timers(), []);
+
+    await page.enter();
+    assert.deepEqual(page.requests, ['/state']);
+    assert.deepEqual(page.timers(), [35000]);
+    page.fireTimeout(35000);
+    await settle();
+    assert.deepEqual(page.requests, ['/state', '/state']);
+});
+
+test('server errors back off and confirmed recovery asks the student to resume', async () => {
+    const page = setup({ fakeTimeouts: true });
+    await page.enter();
+    page.httpError = 502;
+    page.fireTimeout(35000);
+    await settle();
+    assert.deepEqual(page.timers(), [8000]);
+    assert.equal(page.win.examSecurity.isBlocked(), false);
+
+    page.fireTimeout(8000);
+    await settle();
+    assert.match(page.nodes['security-network'].textContent, /memeriksa lagi secara otomatis/);
+    assert.equal(page.win.examSecurity.isBlocked(), true);
+    assert.deepEqual(page.timers(), [16000]);
+    page.httpError = null;
+    page.fireTimeout(16000);
+    await settle();
+    assert.match(page.nodes['security-title'].textContent, /Sambungan ke server pulih/);
+    assert.equal(page.win.examSecurity.isBlocked(), true);
+    assert.deepEqual(page.timers(), []);
+    await page.enter();
+    assert.equal(page.win.examSecurity.isBlocked(), false);
+    assert.equal(page.state.violations, 0);
+});
+
+test('one failed background request recovers without interrupting an accepted exam', async () => {
+    const page = setup({ fakeTimeouts: true });
+    await page.enter();
+    page.httpError = 503;
+    page.fireTimeout(35000);
+    await settle();
+    assert.equal(page.nodes['exam-content'].hidden, false);
+    page.httpError = null;
+    page.fireTimeout(8000);
+    await settle();
+    assert.equal(page.win.examSecurity.isBlocked(), false);
+    assert.equal(page.state.violations, 0);
+    assert.deepEqual(page.timers(), [35000]);
+});
+
+test('background checks respect the retry delay sent by the rate limiter', async () => {
+    const page = setup({ fakeTimeouts: true });
+    page.httpError = 429;
+    page.retryAfter = '45';
+    await page.enter();
+    page.win.listeners.online();
+    assert.deepEqual(page.timers(), [45000]);
+    assert.equal(page.requests.length, 1);
+});
+
+test('an expired login needs intervention instead of repeated background requests', async () => {
+    const page = setup({ fakeTimeouts: true });
+    page.redirected = true;
+    await page.enter();
+    page.win.listeners.online();
+    assert.match(page.nodes['security-network'].textContent, /Panggil pengawas/);
+    assert.deepEqual(page.timers(), []);
+    assert.equal(page.win.examSecurity.isBlocked(), true);
+    assert.equal(page.requests.length, 1);
+});
+
+test('offline mode waits for connectivity without unblocking questions or adding an incident', async () => {
+    const page = setup({ fakeTimeouts: true });
+    await page.enter();
+    page.navigator.onLine = false;
+    page.win.listeners.offline();
+    assert.deepEqual(page.timers(), []);
+    assert.equal(page.win.examSecurity.isBlocked(), true);
+    assert.deepEqual(page.requests, ['/state']);
+    assert.equal(page.posts.length, 0);
+
+    page.navigator.onLine = true;
+    page.win.listeners.online();
+    assert.deepEqual(page.timers(), [1000]);
+    page.fireTimeout(1000);
+    await settle();
+    assert.match(page.nodes['security-title'].textContent, /Sambungan ke server pulih/);
+});
+
+test('a malformed incident response retains the incident for idempotent delivery', async () => {
+    const page = setup({ fakeTimeouts: true });
+    await page.enter();
+    page.invalidState = true;
+    page.doc.fullscreenElement = null;
+    page.doc.listeners.fullscreenchange();
+    await settle();
+    const event = JSON.parse(page.storage.get('exam-security:1'))[0];
+    assert.equal(event.event_id, page.posts[0].event_id);
+    assert.equal(page.win.examSecurity.isBlocked(), true);
+
+    page.invalidState = false;
+    page.fireTimeout(8000);
+    await settle();
+    assert.equal(page.posts[1].event_id, event.event_id);
+    assert.equal(page.state.violations, 1);
+    assert.equal(page.win.examSecurity.isBlocked(), true);
 });
