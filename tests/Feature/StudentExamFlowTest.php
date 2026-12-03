@@ -841,6 +841,12 @@ class StudentExamFlowTest extends TestCase
         $this->actingAs($committee)->get($index)->assertOk()->assertSee('Reset Semua yang Terkunci')
             ->assertViewHas('classTotals', fn ($totals) => $totals['total'] === 4
                 && $totals['in_progress'] === 4 && $totals['locked'] === 4);
+        $submittedFilters = ['activity_status' => 'submitted'] + $filters;
+        $this->get(route('operations.index', $submittedFilters))->assertOk()->assertDontSee('Reset Semua yang Terkunci');
+        $this->post(route('operations.activity.reset-locked', $submittedFilters), ['reason' => $reason])
+            ->assertSessionHasNoErrors();
+        $this->assertNotNull($locked->fresh()->security_locked_at);
+
         $this->from($index)->post($url, ['reason' => ''])->assertSessionHasErrors('reason', null, 'activityReset');
         $this->post($url, ['reason' => $reason])
             ->assertRedirect($index.'#aktivitas-pengerjaan')->assertSessionHasNoErrors()

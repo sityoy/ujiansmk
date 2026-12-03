@@ -1,6 +1,6 @@
 @php
     $historyFilters = request()->only([...array_keys(\App\Support\ExamSessionFilters::rules()), 'activity_q',
-        'activity_date', 'activity_grade_level', 'activity_class_id', 'activity_subject_id', 'activity_refresh', 'attempts_page', 'attempts_per_page']);
+        'activity_date', 'activity_grade_level', 'activity_class_id', 'activity_subject_id', 'activity_status', 'activity_refresh', 'attempts_page', 'attempts_per_page']);
     $canResetParticipant = in_array(auth()->user()->role->value, ['super_admin', 'committee', 'principal'], true);
     $resetLimit = app(\App\Services\Exams\ExamResetAllowance::class)->limit();
     $hasHistory = \Illuminate\Support\Facades\Route::has('operations.activity.history');
