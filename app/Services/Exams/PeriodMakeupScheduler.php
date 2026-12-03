@@ -39,8 +39,8 @@ class PeriodMakeupScheduler
                             ->whereIn('status', [AttemptStatus::Submitted, AttemptStatus::Terminated])))));
             $eligibleSources = fn (Builder $sessions) => $sessions
                 ->where(fn (Builder $kinds) => $kinds->where('kind', SessionKind::Regular)
-                    ->when($retake, fn (Builder $kinds) => $kinds->orWhere(fn (Builder $makeup) => $makeup
-                        ->where('kind', SessionKind::Makeup)->whereNotNull('source_session_id'))))
+                    ->orWhere(fn (Builder $makeup) => $makeup
+                        ->where('kind', SessionKind::Makeup)->whereNotNull('source_session_id')))
                 ->where('status', '!=', SessionStatus::Draft)
                 ->where('starts_at', '<=', $now)
                 ->where(fn (Builder $ended) => $ended->where('status', SessionStatus::Closed)->orWhere('ends_at', '<=', $now))

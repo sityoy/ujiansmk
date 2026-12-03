@@ -647,11 +647,15 @@ class SchedulingController extends Controller
         AssessmentPeriod $assessmentPeriod,
         PeriodMakeupScheduler $scheduler,
     ): RedirectResponse {
-        $request->merge(['_makeup_period' => $assessmentPeriod->id]);
+        $request->merge([
+            '_makeup_period' => $assessmentPeriod->id,
+            'makeup_mode' => $request->input('makeup_mode', $request->boolean('include_completed') ? 'subject' : 'required'),
+        ]);
         $settings = $request->validateWithBag('periodMakeup', [
             'campus_id' => ['required', Rule::exists('campuses', 'id')->where('is_active', true)],
+            'makeup_mode' => ['required', Rule::in(['subject', 'required'])],
             'makeup_subject_id' => [
-                Rule::requiredIf($request->boolean('include_completed')), 'nullable', 'integer',
+                'required_if:makeup_mode,subject', 'nullable', 'integer',
                 Rule::exists('assessment_subjects', 'subject_id')->where('assessment_period_id', $assessmentPeriod->id),
             ],
             'include_completed' => ['sometimes', 'boolean'],
@@ -661,12 +665,13 @@ class SchedulingController extends Controller
             'makeup_end_time' => ['required', 'date_format:H:i', 'after:makeup_start_time'],
             'makeup_status' => ['required', Rule::in([SessionStatus::Draft->value, SessionStatus::Published->value])],
         ], [
-            'makeup_subject_id.required' => 'Pilih satu mata pelajaran untuk menjadwalkan ulang peserta yang sudah selesai.',
+            'makeup_subject_id.required_if' => 'Pilih satu mata pelajaran untuk menjadwalkan ulang peserta yang sudah selesai.',
             'makeup_subject_id.exists' => 'Pilih mata pelajaran yang terdaftar pada periode ini.',
             'makeup_starts_on.after_or_equal' => 'Tanggal awal susulan paling cepat hari ini.',
             'makeup_ends_on.after_or_equal' => 'Tanggal terakhir susulan harus sama dengan atau setelah tanggal awal.',
             'makeup_end_time.after' => 'Jam selesai harian harus setelah jam mulai.',
         ]);
+        $settings['include_completed'] = $settings['makeup_mode'] === 'subject';
         $result = $scheduler->schedule($assessmentPeriod, $settings, $request->user());
         $message = $result['participants'] || $result['remaining']
             ? $result['participants'].' penugasan peserta dijadwalkan. '.$result['sessions'].' sesi susulan baru dibuat.'
@@ -679,6 +684,7 @@ class SchedulingController extends Controller
             ->with('period_makeup_result', [
                 'period_id' => $assessmentPeriod->id,
                 'subject_id' => $settings['makeup_subject_id'] ?? null,
+                'mode' => $settings['makeup_mode'],
                 'message' => $message,
             ]);
     }

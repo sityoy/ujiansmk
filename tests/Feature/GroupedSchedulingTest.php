@@ -897,8 +897,9 @@ class GroupedSchedulingTest extends TestCase
         $period = $components[0]->assessmentPeriod;
         $makeupRoute = route('scheduling.periods.makeup', $period);
         $this->get(route('scheduling.index'))->assertOk()
-            ->assertSee('Jadwal susulan massal')->assertSee($makeupRoute);
+            ->assertSee('Susulan Khusus')->assertSee('Wajib Susulan')->assertSee($makeupRoute);
         $input = [
+            'makeup_mode' => 'required',
             'campus_id' => $campus->id, 'makeup_starts_on' => '2026-11-12', 'makeup_ends_on' => '2026-11-13',
             'makeup_start_time' => '08:00', 'makeup_end_time' => '09:15', 'makeup_status' => 'draft',
         ];
@@ -958,6 +959,15 @@ class GroupedSchedulingTest extends TestCase
             ->assertSessionHas('period_makeup_result.message', '1 penugasan peserta dijadwalkan. 0 sesi susulan baru dibuat.');
         $this->assertSame('2026-11-13 09:00:00', $assignment->fresh()->examSession->starts_at->toDateTimeString());
         $this->assertSame(2, ExamSession::query()->where('kind', SessionKind::Makeup)->count());
+
+        $this->travelTo(now()->setDate(2026, 11, 13)->setTime(11, 0));
+        $this->post($makeupRoute, [
+            ...$input, 'makeup_mode' => 'required',
+            'makeup_starts_on' => '2026-11-14', 'makeup_ends_on' => '2026-11-14', 'makeup_end_time' => '11:00',
+        ])->assertSessionHasNoErrors()
+            ->assertSessionHas('period_makeup_result.message', '1 penugasan peserta dijadwalkan. 1 sesi susulan baru dibuat.');
+        $this->assertSame('2026-11-14 08:00:00', $assignment->fresh()->examSession->starts_at->toDateTimeString());
+        $this->assertSame($source->id, $assignment->fresh()->examSession->source_session_id);
     }
 
     public function test_subject_makeup_can_retake_finished_exams_across_classes_with_an_audit(): void
@@ -1017,9 +1027,9 @@ class GroupedSchedulingTest extends TestCase
         $input = [
             'campus_id' => $campus->id, 'makeup_starts_on' => '2026-11-12', 'makeup_ends_on' => '2026-11-12',
             'makeup_start_time' => '08:00', 'makeup_end_time' => '10:00', 'makeup_status' => 'published',
-            'include_completed' => 1,
+            'makeup_mode' => 'subject',
         ];
-        $this->get(route('scheduling.index'))->assertOk()->assertSee('termasuk yang sudah selesai')
+        $this->get(route('scheduling.index'))->assertOk()->assertSee('termasuk peserta yang sudah selesai')
             ->assertSee('ADM · Administrasi Pajak');
         $this->post($makeupRoute, $input)->assertSessionHasErrorsIn('periodMakeup', 'makeup_subject_id');
         $this->post($makeupRoute, [...$input, 'makeup_subject_id' => $subjectId, 'makeup_end_time' => '08:05'])
