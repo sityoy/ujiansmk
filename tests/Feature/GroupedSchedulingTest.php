@@ -231,6 +231,30 @@ class GroupedSchedulingTest extends TestCase
         $this->getJson(route('operations.sessions.progress', [$session, ...$reportContext]))
             ->assertOk()->assertJsonPath('statistics.total', 40)->assertJsonPath('statistics.scheduled', 40);
 
+        $activityScope = [
+            'activity_date' => '2026-11-11', 'activity_class_id' => $components[0]->school_class_id,
+            'activity_subject_id' => $components[0]->subject_id, 'status' => 'published',
+        ] + $search;
+        $lockedActivity = ['activity_status' => 'locked'] + $activityScope;
+        $this->get(route('operations.index', $lockedActivity))
+            ->assertOk()->assertSee('Status peserta')->assertSee('name="activity_status"', false)
+            ->assertSee('Peserta Rekap 042')->assertDontSee('Peserta Rekap 041')
+            ->assertViewHas('classTotals', fn ($totals) => $totals['total'] === 1 && $totals['locked'] === 1);
+        $lockedHtml = $this->getJson(route('operations.activity', $lockedActivity))->assertOk()->json('html');
+        $this->assertStringContainsString('Peserta Rekap 042', $lockedHtml);
+        $this->assertStringContainsString('activity_status=locked', $lockedHtml);
+        $this->assertStringNotContainsString('Peserta Rekap 041', $lockedHtml);
+        $this->getJson(route('operations.activity', ['activity_status' => 'published']))->assertUnprocessable();
+
+        $pendingActivity = ['activity_status' => 'scheduled', 'attempts_page' => 2] + $activityScope;
+        $this->get(route('operations.index', $pendingActivity))
+            ->assertOk()->assertViewHas('activity', fn ($activity) => $activity->total() === 40
+                && $activity->currentPage() === 2 && str_contains($activity->nextPageUrl(), 'activity_status=scheduled'));
+        $this->get(route('operations.activity.recap', $pendingActivity))
+            ->assertOk()->assertSee('Status peserta Belum Mengerjakan')
+            ->assertSee('Peserta Rekap 001')->assertSee('Peserta Rekap 040')->assertDontSee('Peserta Rekap 042')
+            ->assertViewHas('participants', fn ($rows) => $rows->count() === 40);
+
         $this->actingAs($components[0]->teacher);
         $this->get(route('operations.sessions.recap', [$session, 'class' => 'all']))
             ->assertOk()->assertSee('Peserta X-2')->assertDontSee('Peserta X-3');

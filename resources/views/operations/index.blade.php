@@ -261,12 +261,20 @@
                 @endforeach
             </nav>
             <form method="GET" action="{{ route('operations.index') }}#aktivitas-pengerjaan" class="mt-4 flex flex-wrap items-end gap-2">
-                @include('pagination.query-inputs', ['values' => Illuminate\Support\Arr::except($filters, ['activity_subject_id', 'activity_q']) + $activityContext, 'prefix' => null])
+                @include('pagination.query-inputs', ['values' => Illuminate\Support\Arr::except($filters, ['activity_subject_id', 'activity_status', 'activity_q']) + $activityContext, 'prefix' => null])
                 <label class="text-xs text-slate-400">Mata pelajaran sesuai jadwal
                     <select name="activity_subject_id" class="mt-1 block rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-sm text-slate-200">
                         <option value="">Semua Mapel</option>
                         @foreach ($activitySubjects as $subject)
                             <option value="{{ $subject->id }}" @selected($subject->id === $selectedSubjectId)>{{ $subject->name }}</option>
+                        @endforeach
+                    </select>
+                </label>
+                <label class="w-full text-xs text-slate-400 sm:w-auto">Status peserta
+                    <select name="activity_status" class="mt-1 block w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2 text-sm text-slate-200">
+                        <option value="">Semua Status</option>
+                        @foreach ($activityStatusOptions as $status => $label)
+                            <option value="{{ $status }}" @selected(($filters['activity_status'] ?? '') === $status)>{{ $label }}</option>
                         @endforeach
                     </select>
                 </label>
@@ -283,6 +291,7 @@
             </form>
             <p class="mt-2 text-xs text-slate-500">Unduhan mencakup semua peserta sesuai filter, termasuk yang ada di halaman tabel berikutnya.</p>
             @if (\Illuminate\Support\Facades\Route::has('operations.activity.reset-locked')
+                && ($filters['activity_status'] ?? 'locked') === 'locked'
                 && in_array(auth()->user()->role->value, ['super_admin', 'committee', 'principal'], true))
                 @if (session('activity_reset_status'))
                     <p role="status" class="mt-4 rounded-xl border border-cyan-400/30 p-3 text-sm text-cyan-300">{{ session('activity_reset_status') }}</p>

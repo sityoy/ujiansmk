@@ -50,6 +50,10 @@ class ExamOperationsController extends Controller
 
     private const PARTICIPANT_LABELS = ExamParticipantStatus::LABELS;
 
+    private const ACTIVITY_STATUS_FILTERS = [
+        'scheduled', 'in_progress', 'submitted', 'makeup_required', 'makeup_completed', 'locked', 'terminated', 'cancelled',
+    ];
+
     private const CHECKIN_LABELS = ['verified' => 'Terverifikasi', 'review' => 'Perlu diperiksa', 'rejected' => 'Ditolak'];
 
     public function index(Request $request): View
@@ -90,7 +94,8 @@ class ExamOperationsController extends Controller
                 ->when($filters['academic_year_id'] ?? null, fn ($query, $year) => $query->where('academic_year_id', $year))
                 ->orderByDesc('starts_on')->get(),
             'sessions' => $groupedSessions,
-            ...$this->activityData($activitySessions, $filters['activity_q'] ?? null),
+            ...$this->activityData($activitySessions, $filters),
+            'activityStatusOptions' => Arr::only(self::PARTICIPANT_LABELS, self::ACTIVITY_STATUS_FILTERS),
             'activityDates' => $sessionRows->mapWithKeys(fn (ExamSession $session) => [
                 $session->starts_at->toDateString() => $session->starts_at->locale('id')->isoFormat('dddd, D MMMM YYYY'),
             ]),
@@ -121,7 +126,7 @@ class ExamOperationsController extends Controller
         $sessions = $this->activitySessions($this->indexSessions($request, $filters), $filters);
 
         return response()->json([
-            'html' => view('operations.activity-table', $this->activityData($sessions, $filters['activity_q'] ?? null))->render(),
+            'html' => view('operations.activity-table', $this->activityData($sessions, $filters))->render(),
             'updated_at' => now()->format('H:i:s'),
         ])->header('Cache-Control', 'private, no-store');
     }
@@ -136,10 +141,11 @@ class ExamOperationsController extends Controller
             isset($filters['academic_year_id']) ? AcademicYear::find($filters['academic_year_id'])?->name : 'Semua tahun ajaran',
             $date ? Carbon::parse($date, ExamSchedule::TIMEZONE)->locale('id')->isoFormat('dddd, D MMMM YYYY') : $day,
             self::SESSION_LABELS[$filters['status'] ?? ''] ?? 'Semua status sesi',
+            isset($filters['activity_status']) ? 'Status peserta '.self::PARTICIPANT_LABELS[$filters['activity_status']] : null,
             isset($filters['session_search']) ? 'Pencarian mapel “'.$filters['session_search'].'”' : null,
             isset($filters['activity_q']) ? 'Pencarian peserta “'.$filters['activity_q'].'”' : null,
         ];
-        $roster = $this->filterRosterSearch($this->monitorRoster($sessions), $filters['activity_q'] ?? null);
+        $roster = $this->filteredActivityRoster($sessions, $filters);
         $classRecap = $this->classRecap($sessions, $roster);
         $participants = $this->activityRoster($roster)
             ->with(['attempt.securityIncidents' => fn ($query) => $query->orderBy('id')])->get();
@@ -195,6 +201,7 @@ class ExamOperationsController extends Controller
             'activity_grade_level' => ['nullable', 'integer', 'between:1,12'],
             'activity_class_id' => ['nullable', 'integer', 'min:1'],
             'activity_subject_id' => ['nullable', 'integer', 'min:1'],
+            'activity_status' => ['nullable', Rule::in(self::ACTIVITY_STATUS_FILTERS)],
             'activity_refresh' => ['nullable', Rule::in(['30', '60'])],
         ]);
 
@@ -238,9 +245,17 @@ class ExamOperationsController extends Controller
         };
     }
 
-    private function activityData(Builder $sessions, ?string $search): array
+    private function filteredActivityRoster(Builder $sessions, array $filters): Builder
     {
-        $roster = $this->filterRosterSearch($this->monitorRoster($sessions), $search);
+        return $this->filterRosterStatus(
+            $this->filterRosterSearch($this->monitorRoster($sessions), $filters['activity_q'] ?? null),
+            $filters['activity_status'] ?? null,
+        );
+    }
+
+    private function activityData(Builder $sessions, array $filters): array
+    {
+        $roster = $this->filteredActivityRoster($sessions, $filters);
         $classRecap = $this->classRecap($sessions, $roster);
 
         return [
@@ -376,40 +391,44 @@ class ExamOperationsController extends Controller
             'schedule_grade' => ['nullable', 'integer', 'between:1,12'],
             'schedule_subject' => ['nullable', 'string', 'max:100'],
             'q' => ['nullable', 'string', 'max:100'],
-            'status' => ['nullable', Rule::in(['scheduled', 'in_progress', 'submitted', 'terminated', 'absent', 'cancelled', 'locked', 'makeup_required', 'makeup_completed'])],
+            'status' => ['nullable', Rule::in([...self::ACTIVITY_STATUS_FILTERS, 'absent'])],
         ]);
     }
 
     private function filteredSessionRoster(Builder $sessions, array $filters): Builder
     {
         $roster = $this->filterRosterSearch($this->monitorRoster($sessions), $filters['q'] ?? null);
-        $status = $filters['status'] ?? null;
 
+        return $this->filterRosterStatus($roster, $filters['status'] ?? null);
+    }
+
+    private function filterRosterStatus(Builder $roster, ?string $status): Builder
+    {
         return match ($status) {
             null => $roster,
             'locked' => $roster->whereHas('attempt', fn ($query) => $query->where('status', AttemptStatus::InProgress)->whereNotNull('security_locked_at')),
             'in_progress' => $roster->where(fn (Builder $working) => $working
                 ->whereHas('attempt', fn (Builder $attempt) => $attempt->where('status', AttemptStatus::InProgress)->whereNull('security_locked_at'))
-                ->orWhere(fn (Builder $assignment) => $assignment->whereDoesntHave('attempt')->where('status', AssignmentStatus::Started))),
+                ->orWhere(fn (Builder $assignment) => $assignment->whereDoesntHave('attempt')->where('exam_assignments.status', AssignmentStatus::Started))),
             'submitted', 'makeup_completed' => $roster->whereHas('examSession', fn (Builder $session) => $session
                 ->where('kind', $status === 'makeup_completed' ? SessionKind::Makeup : SessionKind::Regular))
                 ->where(fn (Builder $submitted) => $submitted
                     ->whereHas('attempt', fn (Builder $attempt) => $attempt->where('status', AttemptStatus::Submitted))
-                    ->orWhere(fn (Builder $assignment) => $assignment->whereDoesntHave('attempt')->where('status', AssignmentStatus::Completed))),
+                    ->orWhere(fn (Builder $assignment) => $assignment->whereDoesntHave('attempt')->where('exam_assignments.status', AssignmentStatus::Completed))),
             'makeup_required' => $roster->whereDoesntHave('attempt')
-                ->whereIn('status', [AssignmentStatus::Absent, AssignmentStatus::Scheduled])
-                ->where(fn (Builder $pending) => $pending->where('status', AssignmentStatus::Absent)
+                ->whereIn('exam_assignments.status', [AssignmentStatus::Absent, AssignmentStatus::Scheduled])
+                ->where(fn (Builder $pending) => $pending->where('exam_assignments.status', AssignmentStatus::Absent)
                     ->orWhereHas('examSession', fn (Builder $session) => $session->where('kind', SessionKind::Makeup)
                         ->orWhere(fn (Builder $ended) => $ended->where('status', '!=', SessionStatus::Draft)
                             ->where('starts_at', '<=', now())
                             ->where(fn (Builder $time) => $time->where('status', SessionStatus::Closed)->orWhere('ends_at', '<=', now()))))),
-            'scheduled' => $roster->whereDoesntHave('attempt')->where('status', AssignmentStatus::Scheduled)
+            'scheduled' => $roster->whereDoesntHave('attempt')->where('exam_assignments.status', AssignmentStatus::Scheduled)
                 ->whereHas('examSession', fn (Builder $session) => $session->where('kind', SessionKind::Regular)
                     ->where(fn (Builder $available) => $available->where('status', SessionStatus::Draft)
                         ->orWhere('starts_at', '>', now())
                         ->orWhere(fn (Builder $open) => $open->where('status', '!=', SessionStatus::Closed)->where('ends_at', '>', now())))),
             'terminated' => $roster->whereHas('attempt', fn (Builder $attempt) => $attempt->where('status', AttemptStatus::Terminated)),
-            default => $roster->whereDoesntHave('attempt')->where('status', $status),
+            default => $roster->whereDoesntHave('attempt')->where('exam_assignments.status', $status),
         };
     }
 
@@ -653,8 +672,7 @@ class ExamOperationsController extends Controller
             ->where(fn (Builder $query) => $query->whereColumn('violation_count', '>=', 'violation_limit')
                 ->orWhere('violation_count', '>=', ExamSecurityService::PREVIOUS_LOCK_LIMIT))
             ->whereNotNull('security_locked_at')
-            ->whereHas('assignment', fn (Builder $query) => $this->filterRosterSearch($query->visibleInRoster(), $filters['activity_q'] ?? null)
-                ->whereIn('exam_session_id', $sessions->select('id')))
+            ->whereIn('exam_assignment_id', $this->filteredActivityRoster($sessions, $filters)->select('exam_assignments.id'))
             ->orderBy('id')
             ->get(['id', 'exam_assignment_id', 'security_lock_version']);
 
