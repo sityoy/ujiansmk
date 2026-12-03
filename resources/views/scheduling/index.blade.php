@@ -118,6 +118,7 @@
                                     <button type="submit" class="rounded-xl bg-cyan-400 px-4 py-2.5 text-sm font-semibold text-slate-950 sm:col-span-2">Simpan tanggal periode</button>
                                 </form>
                             </details>
+                            @include('scheduling.partials.period-makeup')
                             <details class="mt-3 rounded-xl border border-white/10 p-3" @if ((int) old('_question_deadline_period') === $period->id) open @endif>
                                 <summary class="cursor-pointer text-sm font-medium text-violet-300">Batas pembuatan soal</summary>
                                 <x-core-question-deadline :period="$period" class="mt-2 text-xs" />
