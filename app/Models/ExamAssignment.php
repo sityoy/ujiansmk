@@ -47,6 +47,12 @@ class ExamAssignment extends Model
         return $query->whereHas('student', fn (Builder $students) => $students->where('is_active', true));
     }
 
+    public function scopeAwaitingMakeup(Builder $query): Builder
+    {
+        return $query->whereIn('exam_assignments.status', [AssignmentStatus::Scheduled, AssignmentStatus::Absent])
+            ->whereDoesntHave('attempt');
+    }
+
     public function scopeVisibleInRoster(Builder $query): Builder
     {
         return $query->where(fn (Builder $roster) => $roster->forActiveStudents()
