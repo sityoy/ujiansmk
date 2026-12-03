@@ -43,6 +43,11 @@
     let armed = false;
     let paused = false;
     let busy = null;
+    let checkTimer;
+    let failedChecks = 0;
+    let retryAfterMs = 0;
+    let needsSupervisor = false;
+    let deferredWarning = false;
     let queue = [];
     const hasPendingViolation = () => queue.some(item => item.category !== gestureWarning);
     const eventId = () => {
@@ -79,7 +84,6 @@
         window.dispatchEvent(new Event('examsecurity:blocked'));
     };
     const applyState = state => {
-        if (!['in_progress', 'submitted', 'terminated'].includes(state.status)) throw new Error('Status server tidak valid.');
         if (state.status !== 'in_progress') {
             window.examAutoSubmit = true;
             queue = [];
@@ -115,41 +119,114 @@
             const responseTask = async () => {
                 const response = await fetch(url, { ...options, ...(controller ? {signal: controller.signal} : {}), cache: 'no-store',
                     headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf } });
-                const result = await response.json().catch(() => ({}));
-                if (!response.ok) throw new Error(result.message || 'Sesi login atau koneksi perlu diperiksa.');
-                return result;
+                if (response.redirected || !response.ok) {
+                    const error = new Error('Pemeriksaan status ujian gagal.');
+                    error.status = response.redirected ? 401 : response.status;
+                    const retryAfter = Number(response.headers?.get('Retry-After'));
+                    error.retryAfterMs = retryAfter > 0 ? Math.min(3600000, retryAfter * 1000) : 0;
+                    throw error;
+                }
+                const state = await response.json();
+                if (!state || !['in_progress', 'submitted', 'terminated'].includes(state.status)
+                    || typeof state.locked !== 'boolean') {
+                    throw new Error('Status server tidak valid.');
+                }
+                return state;
             };
             return await Promise.race([responseTask(), expired]);
         } finally { clearTimeout(timeout); }
     };
-    const check = () => {
+    const isSessionError = error => error.status >= 400 && error.status < 500 && ![408, 429].includes(error.status);
+    const showCheckFailure = (error = {}) => {
+        needsSupervisor = isSessionError(error);
+        failedChecks = needsSupervisor ? 0 : failedChecks + 1;
+        retryAfterMs = error.retryAfterMs || 0;
+        if (!locked) {
+            gate(needsSupervisor ? 'Sesi ujian perlu diperiksa' : 'Sinkronisasi pengawasan tertunda',
+                'Jawaban yang diterima server tetap tersimpan. Biarkan halaman ini terbuka. Waktu ujian tetap berjalan.');
+            button.textContent = 'Periksa sambungan';
+        }
+        network.textContent = needsSupervisor
+            ? 'Panggil pengawas untuk memeriksa akses sesi ujian.'
+            : 'Sambungan terganggu. Sistem akan memeriksa lagi secara otomatis. Anda juga dapat menekan tombol.';
+    };
+    const shouldPoll = () => !needsSupervisor && !window.examAutoSubmit && !document.hidden && navigator.onLine !== false
+        && (accepted || locked || queue.length > 0 || failedChecks > 0);
+    const scheduleCheck = (reconnected = false) => {
+        clearTimeout(checkTimer);
+        if (busy || !shouldPoll()) return;
+        let delay = locked || hasPendingViolation() ? 15000 : 35000;
+        if (failedChecks) {
+            const backoff = reconnected ? 1000 : Math.min(60000, 8000 * 2 ** (failedChecks - 1));
+            delay = Math.max(backoff, retryAfterMs);
+        }
+        // Stagger retries and periodic checks across students on the same connection.
+        checkTimer = setTimeout(() => { if (shouldPoll()) check(true); }, delay + Math.floor(Math.random() * 5000));
+    };
+    const check = (background = false) => {
         if (busy) return busy;
+        clearTimeout(checkTimer);
         busy = (async () => {
             try {
+                if (navigator.onLine === false) throw new Error('Perangkat sedang offline.');
+                let state;
                 while (queue.length) {
                     const item = queue.find(event => event.category !== gestureWarning) ?? queue[0];
                     try {
-                        const state = await request(root.dataset.eventUrl, { method: 'POST', body: JSON.stringify(item), keepalive: true });
+                        state = await request(root.dataset.eventUrl, { method: 'POST', body: JSON.stringify(item), keepalive: true });
+                        deferredWarning = false;
                         queue = queue.filter(event => event !== item);
                         persist();
                         applyState(state);
                         if (window.examAutoSubmit) return false;
                     } catch (error) {
-                        // A reminder can wait for the next poll; it must not interrupt answering.
-                        if (item.category === gestureWarning && !hasPendingViolation()) return !locked;
-                        if (item.category !== gestureWarning) throw error;
+                        if (item.category !== gestureWarning || isSessionError(error)) throw error;
+                        if (hasPendingViolation()) continue;
+                        // An active exam can defer a failed reminder once before checking server state again.
+                        if (!state && accepted && !locked && !deferredWarning) {
+                            deferredWarning = true;
+                            failedChecks++;
+                            retryAfterMs = error.retryAfterMs || 0;
+                            return true;
+                        }
+                        break;
                     }
                 }
-                const state = await request(root.dataset.stateUrl);
-                applyState(state);
+                // Incident responses already include the same authoritative state as a separate check.
+                if (!state) {
+                    state = await request(root.dataset.stateUrl);
+                    applyState(state);
+                }
+                if (navigator.onLine === false) throw new Error('Perangkat sedang offline.');
+                const recovered = failedChecks > 0 || needsSupervisor;
+                failedChecks = 0;
+                retryAfterMs = 0;
+                needsSupervisor = false;
+                const ready = !locked && !window.examAutoSubmit && !hasPendingViolation();
                 network.textContent = '';
-                return !locked && !window.examAutoSubmit;
-            } catch (_) {
-                gate('Sinkronisasi pengawasan tertunda', 'Jawaban yang sudah diterima server tetap tersimpan. Periksa koneksi dan hubungi pengawas jika masalah berlanjut.');
-                network.textContent = 'Belum tersambung ke server. Klik tombol untuk mencoba lagi. Waktu tetap berjalan.';
+                if (recovered && ready && !accepted) {
+                    if (state.violations === 0) {
+                        title.textContent = 'Sambungan ke server pulih';
+                        message.textContent = 'Jawaban yang diterima server tetap tersimpan. Waktu ujian tetap berjalan.';
+                    }
+                    button.textContent = 'Kembali ke mode ujian';
+                    network.textContent = 'Klik tombol untuk melanjutkan.';
+                }
+                return ready;
+            } catch (error) {
+                // Give a previously confirmed exam one short retry while local monitoring stays active.
+                const canRetryWhileAnswering = background && armed && !locked && !hasPendingViolation()
+                    && navigator.onLine !== false && !failedChecks && !isSessionError(error)
+                    && (error.retryAfterMs || 0) <= 8000;
+                if (canRetryWhileAnswering) {
+                    failedChecks = 1;
+                    retryAfterMs = error.retryAfterMs || 0;
+                } else {
+                    showCheckFailure(error);
+                }
                 return false;
             }
-        })().finally(() => { busy = null; });
+        })().finally(() => { busy = null; scheduleCheck(); });
         return busy;
     };
     const report = category => {
@@ -256,11 +333,16 @@
             content.hidden = false;
             content.disabled = false;
             window.dispatchEvent(new Event('examsecurity:ready'));
+            scheduleCheck();
         } finally { button.disabled = false; }
     });
     document.addEventListener('visibilitychange', () => {
-        if (document.hidden) report('tab_hidden');
-        else if (!window.examAutoSubmit) check();
+        if (document.hidden) {
+            clearTimeout(checkTimer);
+            report('tab_hidden');
+        } else {
+            scheduleCheck();
+        }
     });
     const handleFullscreenChange = () => {
         if (fullscreenSupported && !fullscreenElement()) report('fullscreen_exit');
@@ -339,21 +421,11 @@
     ['copy', 'cut', 'paste', 'contextmenu'].forEach(name => document.addEventListener(name, event => {
         if (accepted && content?.contains(event.target)) event.preventDefault();
     }));
-    window.addEventListener('online', check);
-    let lastPoll = -Infinity;
-    const poll = () => {
-        if (document.hidden || window.examAutoSubmit) return;
-        const now = performance.now();
-        const interval = armed && !locked && !queue.length ? 29000 : 14000;
-        if (now - lastPoll < interval) return;
-        lastPoll = now;
-        check();
-    };
-    // Spread periodic checks across students who open the exam at the same time.
-    setTimeout(() => {
-        poll();
-        setInterval(poll, 15000);
-    }, 1500 + Math.floor(Math.random() * 13500));
+    window.addEventListener('offline', () => {
+        clearTimeout(checkTimer);
+        if (accepted && !window.examAutoSubmit) showCheckFailure();
+    });
+    window.addEventListener('online', () => scheduleCheck(true));
     if (!fullscreenSupported && !locked) {
         message.textContent += ' Browser ini tidak mendukung fullscreen; pengawasan perpindahan halaman tetap aktif.';
     }
