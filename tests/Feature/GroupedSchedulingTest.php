@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Enums\AssessmentType;
 use App\Enums\AssignmentStatus;
 use App\Enums\AttemptStatus;
+use App\Enums\ExamQuestionType;
 use App\Enums\PeriodStatus;
 use App\Enums\Semester;
 use App\Enums\SessionKind;
@@ -957,6 +958,97 @@ class GroupedSchedulingTest extends TestCase
             ->assertSessionHas('period_makeup_result.message', '1 penugasan peserta dijadwalkan. 0 sesi susulan baru dibuat.');
         $this->assertSame('2026-11-13 09:00:00', $assignment->fresh()->examSession->starts_at->toDateTimeString());
         $this->assertSame(2, ExamSession::query()->where('kind', SessionKind::Makeup)->count());
+    }
+
+    public function test_subject_makeup_can_retake_finished_exams_across_classes_with_an_audit(): void
+    {
+        [$components, $campus] = $this->makeComponents();
+        $period = $components[0]->assessmentPeriod;
+        $subjectId = $components[0]->subject_id;
+        $makeupRoute = route('scheduling.periods.makeup', $period);
+        foreach ([0, 3, 4] as $index) {
+            $component = $components[$index];
+            $this->post(route('scheduling.sessions.store'), [
+                ...$this->scheduleData($component, $campus),
+                'starts_at' => $index === 4 ? '2026-11-11 14:00:00' : '2026-11-11 08:00:00',
+            ])->assertSessionHasNoErrors();
+        }
+        $otherSubject = Subject::create(['code' => 'UP-INF', 'name' => 'Informatika', 'is_active' => true]);
+        $otherComponent = $components[0]->replicate()->fill(['subject_id' => $otherSubject->id]);
+        $otherComponent->save();
+        $this->post(route('scheduling.sessions.store'), [
+            ...$this->scheduleData($otherComponent, $campus), 'starts_at' => '2026-11-11 10:00:00',
+        ])->assertSessionHasNoErrors();
+        $other = $otherComponent->assignments()->sole();
+        $previousRegular = $components[3]->examSessions()->sole();
+        $previousMakeup = $previousRegular->replicate()->fill([
+            'kind' => SessionKind::Makeup, 'source_session_id' => $previousRegular->id, 'schedule_group_id' => null,
+            'starts_at' => '2026-11-11 10:00:00', 'ends_at' => '2026-11-11 11:15:00',
+        ]);
+        $previousMakeup->save();
+        $repeatingMakeup = $previousRegular->assignments()->sole();
+        $repeatingMakeup->update(['exam_session_id' => $previousMakeup->id]);
+
+        $completed = $components[0]->assignments()->sole();
+        $completed->forceFill(['security_reset_count' => 2])->save();
+        foreach ([[$completed, 82], [$repeatingMakeup, 76]] as [$finished, $score]) {
+            $finished->update(['status' => AssignmentStatus::Completed]);
+            $finished->attempt()->create([
+                'status' => AttemptStatus::Submitted, 'score' => $score,
+                'started_at' => '2026-11-11 08:00:00', 'submitted_at' => '2026-11-11 08:55:00',
+                'device_session_hash' => str_repeat('a', 64),
+            ]);
+        }
+        $question = $components[0]->questions()->create([
+            'question_type' => ExamQuestionType::Essay, 'question_text' => 'Tuliskan penjelasan.', 'position' => 1, 'points' => 10,
+        ]);
+        $oldAttempt = $completed->attempt()->sole();
+        $oldAttempt->answers()->create([
+            'exam_question_id' => $question->id, 'answer' => 'Jawaban yang telah diperiksa', 'points_awarded' => 8,
+        ]);
+        $working = $components[4]->assignments()->sole();
+        $working->update(['status' => AssignmentStatus::Started]);
+        $workingAttempt = $working->attempt()->create([
+            'status' => AttemptStatus::InProgress, 'started_at' => '2026-11-11 14:00:00',
+            'device_session_hash' => str_repeat('b', 64),
+        ]);
+
+        $this->travelTo(now()->setTime(14, 30));
+        $input = [
+            'campus_id' => $campus->id, 'makeup_starts_on' => '2026-11-12', 'makeup_ends_on' => '2026-11-12',
+            'makeup_start_time' => '08:00', 'makeup_end_time' => '10:00', 'makeup_status' => 'published',
+            'include_completed' => 1,
+        ];
+        $this->get(route('scheduling.index'))->assertOk()->assertSee('termasuk yang sudah selesai')
+            ->assertSee('ADM · Administrasi Pajak');
+        $this->post($makeupRoute, $input)->assertSessionHasErrorsIn('periodMakeup', 'makeup_subject_id');
+        $this->post($makeupRoute, [...$input, 'makeup_subject_id' => $subjectId, 'makeup_end_time' => '08:05'])
+            ->assertSessionHasNoErrors()
+            ->assertSessionHas('period_makeup_result.message', fn ($message) => str_contains($message, 'Masih ada 4 penugasan'));
+        $this->assertDatabaseCount('exam_attempt_resets', 0);
+        $this->assertSame($oldAttempt->id, $completed->attempt()->sole()->id);
+
+        $input['makeup_subject_id'] = $subjectId;
+        $this->post($makeupRoute, $input)->assertSessionHasNoErrors()
+            ->assertSessionHas('period_makeup_result.message', '4 penugasan peserta dijadwalkan. 4 sesi susulan baru dibuat.')
+            ->assertSessionHas('period_makeup_result.subject_id', $subjectId);
+        $archived = $completed->attemptResets()->sole();
+        $this->assertSame($oldAttempt->id, $archived->original_attempt_id);
+        $this->assertSame('82.00', $archived->snapshot['score']);
+        $this->assertSame('Jawaban yang telah diperiksa', $archived->snapshot['answers'][0]['answer']);
+        $this->assertSame($completed->fresh()->exam_session_id, $archived->snapshot['makeup_session_id']);
+        $this->assertSame(2, $completed->fresh()->security_reset_count);
+        $this->assertSame(AssignmentStatus::Scheduled, $completed->fresh()->status);
+        $this->assertNull($completed->fresh()->attempt);
+        $this->assertSame($previousRegular->id, $repeatingMakeup->fresh()->examSession->source_session_id);
+        $this->assertSame('76.00', $repeatingMakeup->attemptResets()->sole()->snapshot['score']);
+        $this->assertSame($workingAttempt->id, $working->attempt()->sole()->id);
+        $this->assertSame($working->exam_session_id, $working->fresh()->exam_session_id);
+        $this->assertSame($other->exam_session_id, $other->fresh()->exam_session_id);
+        $this->assertDatabaseCount('exam_assignments', 6);
+        $this->post($makeupRoute, $input)->assertSessionHasNoErrors();
+        $this->assertDatabaseCount('exam_attempt_resets', 2);
+        $this->assertSame(5, ExamSession::query()->where('kind', SessionKind::Makeup)->count());
     }
 
     private function scheduleData(AssessmentSubject $component, Campus $campus): array

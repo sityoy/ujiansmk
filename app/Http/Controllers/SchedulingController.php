@@ -97,7 +97,7 @@ class SchedulingController extends Controller
             'teachers' => User::query()->where('role', UserRole::Teacher)->where('is_active', true)->orderBy('name')->get(),
             'classes' => SchoolClass::query()->with('academicYear')->orderBy('name')->get(),
             'periods' => AssessmentPeriod::query()
-                ->with('academicYear')
+                ->with(['academicYear', 'assessmentSubjects:id,assessment_period_id,subject_id', 'assessmentSubjects.subject:id,code,name'])
                 ->withCount('assessmentSubjects')
                 ->orderByDesc('starts_on')
                 ->get(),
@@ -650,26 +650,37 @@ class SchedulingController extends Controller
         $request->merge(['_makeup_period' => $assessmentPeriod->id]);
         $settings = $request->validateWithBag('periodMakeup', [
             'campus_id' => ['required', Rule::exists('campuses', 'id')->where('is_active', true)],
+            'makeup_subject_id' => [
+                Rule::requiredIf($request->boolean('include_completed')), 'nullable', 'integer',
+                Rule::exists('assessment_subjects', 'subject_id')->where('assessment_period_id', $assessmentPeriod->id),
+            ],
+            'include_completed' => ['sometimes', 'boolean'],
             'makeup_starts_on' => ['required', 'date_format:Y-m-d', 'after_or_equal:'.now()->toDateString()],
             'makeup_ends_on' => ['required', 'date_format:Y-m-d', 'after_or_equal:makeup_starts_on'],
             'makeup_start_time' => ['required', 'date_format:H:i'],
             'makeup_end_time' => ['required', 'date_format:H:i', 'after:makeup_start_time'],
             'makeup_status' => ['required', Rule::in([SessionStatus::Draft->value, SessionStatus::Published->value])],
         ], [
+            'makeup_subject_id.required' => 'Pilih satu mata pelajaran untuk menjadwalkan ulang peserta yang sudah selesai.',
+            'makeup_subject_id.exists' => 'Pilih mata pelajaran yang terdaftar pada periode ini.',
             'makeup_starts_on.after_or_equal' => 'Tanggal awal susulan paling cepat hari ini.',
             'makeup_ends_on.after_or_equal' => 'Tanggal terakhir susulan harus sama dengan atau setelah tanggal awal.',
             'makeup_end_time.after' => 'Jam selesai harian harus setelah jam mulai.',
         ]);
-        $result = $scheduler->schedule($assessmentPeriod, $settings);
+        $result = $scheduler->schedule($assessmentPeriod, $settings, $request->user());
         $message = $result['participants'] || $result['remaining']
             ? $result['participants'].' penugasan peserta dijadwalkan. '.$result['sessions'].' sesi susulan baru dibuat.'
-            : 'Tidak ada peserta yang masih perlu ditempatkan dari sesi reguler yang sudah selesai.';
+            : 'Tidak ada peserta yang masih perlu ditempatkan dari sesi asal yang sudah selesai.';
         if ($result['remaining'] > 0) {
             $message .= ' Masih ada '.$result['remaining'].' penugasan tanpa jam yang cocok. Perluas rentang susulan dan jalankan lagi.';
         }
 
         return redirect()->to(route('scheduling.index').'#periode-'.$assessmentPeriod->id)
-            ->with('period_makeup_result', ['period_id' => $assessmentPeriod->id, 'message' => $message]);
+            ->with('period_makeup_result', [
+                'period_id' => $assessmentPeriod->id,
+                'subject_id' => $settings['makeup_subject_id'] ?? null,
+                'message' => $message,
+            ]);
     }
 
     public function destroySession(ExamSession $examSession, ExamAttemptResetService $resets): RedirectResponse

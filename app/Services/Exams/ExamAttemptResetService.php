@@ -3,10 +3,12 @@
 namespace App\Services\Exams;
 
 use App\Enums\AssignmentStatus;
+use App\Enums\AttemptStatus;
 use App\Enums\SessionStatus;
 use App\Models\ExamAssignment;
 use App\Models\ExamAttempt;
 use App\Models\ExamAttemptReset;
+use App\Models\ExamSession;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -48,7 +50,6 @@ class ExamAttemptResetService
             if ($expectedAttemptId !== null && $attempt->id !== $expectedAttemptId) {
                 throw ValidationException::withMessages(['attempt' => 'Percobaan peserta sudah berubah. Muat ulang riwayat sebelum mereset.']);
             }
-            $attempt->load(['answers', 'securityIncidents']);
             if ($assignment->examSession->status === SessionStatus::Closed || now()->gte($assignment->examSession->ends_at)) {
                 throw ValidationException::withMessages([
                     'attempt' => 'Sesi sudah ditutup atau berakhir. Pindahkan peserta ke sesi susulan sebelum mengulang ujian.',
@@ -56,34 +57,64 @@ class ExamAttemptResetService
             }
 
             $resetNumber = app(ExamResetAllowance::class)->consume($assignment, $actor);
-            ExamAttemptReset::create([
-                'exam_assignment_id' => $assignment->id,
-                'original_attempt_id' => $attempt->id,
-                'performed_by_user_id' => $actor->id,
-                'reason' => $reason,
-                'snapshot' => [
-                    'reset_number' => $resetNumber,
-                    'status' => $attempt->status->value,
-                    'started_at' => $attempt->started_at?->toIso8601String(),
-                    'submitted_at' => $attempt->submitted_at?->toIso8601String(),
-                    'score' => $attempt->score,
-                    'violation_count' => (int) $attempt->violation_count,
-                    'violation_limit' => $attempt->violation_limit,
-                    'answers' => $attempt->answers->map(fn ($answer) => [
-                        'question_id' => $answer->exam_question_id,
-                        'answer' => $answer->answer,
-                        'points_awarded' => $answer->points_awarded,
-                    ])->values()->all(),
-                    'security_incidents' => $attempt->securityIncidents->map(fn ($incident) => [
-                        'category' => $incident->category,
-                        'occurred_at' => $incident->occurred_at?->toIso8601String(),
-                        'details' => $incident->details,
-                    ])->values()->all(),
-                ],
-            ]);
-
-            $attempt->delete();
+            $this->archive($assignment, $attempt, $actor, $reason, ['reset_number' => $resetNumber]);
             $assignment->update(['status' => AssignmentStatus::Scheduled, 'assigned_at' => now()]);
         });
+    }
+
+    // The scheduler holds the assignment and session locks in its transaction.
+    public function archiveForSubjectMakeup(ExamAssignment $assignment, ExamSession $source, ExamSession $target, User $actor): void
+    {
+        $attempt = $assignment->attempt()->lockForUpdate()->firstOrFail();
+        if (! in_array($attempt->status, [AttemptStatus::Submitted, AttemptStatus::Terminated], true)) {
+            throw ValidationException::withMessages(['include_completed' => 'Status percobaan peserta berubah. Muat ulang halaman sebelum menjadwalkan ujian ulang.'])
+                ->errorBag('periodMakeup');
+        }
+
+        $this->archive($assignment, $attempt, $actor, 'Dijadwalkan ulang dalam susulan khusus mata pelajaran.', [
+            'source_session_id' => $source->id,
+            'makeup_session_id' => $target->id,
+        ]);
+        $assignment->update(['status' => AssignmentStatus::Scheduled]);
+    }
+
+    private function archive(ExamAssignment $assignment, ExamAttempt $attempt, User $actor, string $reason, array $context): void
+    {
+        $attempt->load(['answers', 'securityIncidents']);
+        ExamAttemptReset::create([
+            'exam_assignment_id' => $assignment->id,
+            'original_attempt_id' => $attempt->id,
+            'performed_by_user_id' => $actor->id,
+            'reason' => $reason,
+            'snapshot' => [
+                ...$context,
+                'status' => $attempt->status->value,
+                'started_at' => $attempt->started_at?->toIso8601String(),
+                'submitted_at' => $attempt->submitted_at?->toIso8601String(),
+                'score' => $attempt->score,
+                'manual_score' => $attempt->manual_score,
+                'grading_status' => $attempt->grading_status->value,
+                'graded_at' => $attempt->graded_at?->toIso8601String(),
+                'uses_point_sum' => $attempt->uses_point_sum,
+                'violation_count' => (int) $attempt->violation_count,
+                'violation_limit' => $attempt->violation_limit,
+                'answers' => $attempt->answers->map(fn ($answer) => [
+                    'question_id' => $answer->exam_question_id,
+                    'answer' => $answer->answer,
+                    'points_awarded' => $answer->points_awarded,
+                    'is_correct' => $answer->is_correct,
+                    'graded_by_user_id' => $answer->graded_by_user_id,
+                    'graded_at' => $answer->graded_at?->toIso8601String(),
+                    'answered_at' => $answer->answered_at?->toIso8601String(),
+                ])->values()->all(),
+                'security_incidents' => $attempt->securityIncidents->map(fn ($incident) => [
+                    'category' => $incident->category,
+                    'occurred_at' => $incident->occurred_at?->toIso8601String(),
+                    'details' => $incident->details,
+                ])->values()->all(),
+            ],
+        ]);
+
+        $attempt->delete();
     }
 }

@@ -1,15 +1,17 @@
 @php
     $editingMakeup = (int) old('_makeup_period') === $period->id;
     $makeupResult = session('period_makeup_result.period_id') === $period->id ? session('period_makeup_result.message') : null;
+    $makeupSubjectId = $makeupResult ? session('period_makeup_result.subject_id') : null;
+    $makeupSubjects = $period->assessmentSubjects->pluck('subject')->filter()->unique('id')->sortBy('name');
     $firstMakeupDate = $editingMakeup ? old('makeup_starts_on') : now()->toDateString();
     $makeupInput = 'mt-2 w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2.5 text-sm';
 @endphp
 <details class="mt-3 rounded-xl border border-white/10 p-3" @if ($editingMakeup || $makeupResult) open @endif>
     <summary class="cursor-pointer text-sm font-medium text-cyan-300">Jadwal susulan massal</summary>
-    <p class="mt-2 text-xs text-slate-400">Gunakan satu pengaturan untuk semua mapel dan rombel dalam periode ini. Peserta aktif yang belum mulai atau tidak hadir dari sesi reguler yang sudah selesai akan ditempatkan ke susulan. Jadwal baru mengikuti durasi sesi reguler dan mengisi jam kosong dalam rentang yang dipilih.</p>
+    <p class="mt-2 text-xs text-slate-400">Pilih mapel untuk menjadwalkan susulan seluruh rombel dalam periode ini. Sistem mencari jam kosong untuk peserta aktif dari sesi yang sudah selesai.</p>
     @if ($makeupResult)
         <p class="mt-3 text-sm text-cyan-200" role="status">{{ $makeupResult }}</p>
-        <a href="{{ route('scheduling.index', ['session_period_id' => $period->id, 'session_kind' => 'makeup']) }}#sesi-ujian"
+        <a href="{{ route('scheduling.index', ['session_period_id' => $period->id, 'session_kind' => 'makeup', 'session_subject_id' => $makeupSubjectId]) }}#sesi-ujian"
             class="mt-2 inline-block text-xs font-semibold text-cyan-300 underline">Lihat jadwal susulan periode ini</a>
     @endif
     @if ($editingMakeup && $errors->periodMakeup->any())
@@ -17,6 +19,21 @@
     @endif
     <form method="POST" action="{{ route('scheduling.periods.makeup', $period) }}" class="mt-3 grid gap-3 sm:grid-cols-2">
         @csrf
+        <label class="block text-xs text-slate-300 sm:col-span-2">Mata pelajaran
+            <select name="makeup_subject_id" class="{{ $makeupInput }}">
+                <option value="">Semua mata pelajaran</option>
+                @foreach ($makeupSubjects as $subject)
+                    <option value="{{ $subject->id }}" @selected(($editingMakeup ? old('makeup_subject_id') : $makeupSubjectId) == $subject->id)>{{ $subject->code }} · {{ $subject->name }}</option>
+                @endforeach
+            </select>
+        </label>
+        <label class="flex items-start gap-2 rounded-xl border border-white/10 p-3 text-xs text-slate-300 sm:col-span-2">
+            <input type="checkbox" name="include_completed" value="1" class="mt-0.5" @checked($editingMakeup && old('include_completed'))>
+            <span>
+                <span class="block font-semibold text-white">Jadwalkan ulang semua peserta mapel, termasuk yang sudah selesai</span>
+                <span class="mt-1 block">Pilih satu mapel untuk opsi ini. Saat jadwal disimpan, jawaban dan nilai dari percobaan lama masuk riwayat. Peserta mengerjakan ujian baru dari awal dan nilai ujian terbaru masuk ke rekap aktif.</span>
+            </span>
+        </label>
         <label class="block text-xs text-slate-300">Tanggal awal susulan
             <input type="date" name="makeup_starts_on" required value="{{ $firstMakeupDate }}" class="{{ $makeupInput }}">
         </label>
@@ -43,6 +60,6 @@
                 <option value="draft" @selected($editingMakeup && old('makeup_status') === 'draft')>Draf</option>
             </select>
         </label>
-        <button type="submit" class="rounded-xl bg-cyan-400 px-4 py-2.5 text-sm font-semibold text-slate-950 sm:col-span-2">Jadwalkan susulan satu periode</button>
+        <button type="submit" class="rounded-xl bg-cyan-400 px-4 py-2.5 text-sm font-semibold text-slate-950 sm:col-span-2">Jadwalkan susulan</button>
     </form>
 </details>
