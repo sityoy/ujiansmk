@@ -1,4 +1,4 @@
-<table aria-label="Rekap nilai seluruh mata pelajaran">
+<table aria-label="Rekap nilai per peserta dan mata pelajaran">
     <colgroup>
         <col class="row-number">
         <col class="print-identity">

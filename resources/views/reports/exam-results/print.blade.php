@@ -3,13 +3,15 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Nilai {{ $period->name }} - {{ $schoolClass->name }}</title>
+    <title>Nilai {{ $period->name }} - {{ $schoolClass->name }}{{ $selectedSubject ? ' - '.$selectedSubject->name : '' }}</title>
     <style>
         @page { size: A4 landscape; margin: 10mm; }
         * { box-sizing: border-box; }
         body { margin: 0 auto; max-width: 1600px; padding: 0 16px; font: 12px/1.45 Arial, sans-serif; color: #0f172a; }
         .toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; margin-bottom: 12px; color: white; background: #0f172a; }
         .toolbar button { border: 0; border-radius: 6px; padding: 8px 14px; background: #34d399; font-weight: 700; cursor: pointer; }
+        .subject-filter { display: flex; align-items: center; flex-wrap: wrap; min-width: 0; gap: 8px; }
+        .subject-filter select { max-width: 100%; padding: 7px 10px; border: 1px solid #94a3b8; border-radius: 6px; color: white; background: #1e293b; }
         .results-heading { padding-top: 12px; }
         .letterhead { width: 100%; max-height: 30mm; object-fit: contain; margin-bottom: 5mm; }
         h1 { margin: 0; text-align: center; font-size: 16px; }
@@ -74,13 +76,30 @@
     </style>
 </head>
 <body>
-    <div class="toolbar"><span>{{ $period->name }} · {{ $schoolClass->name }}</span><x-print-actions filename="rekap-nilai-ujian-inti" landscape :margin="10" /></div>
+    @php($printFilename = 'rekap-nilai-ujian-inti'.($selectedSubject ? '-'.str($selectedSubject->name)->slug() : ''))
+    @php($scoreNote = 'Rata-rata memakai nilai akhir yang tersedia pada rekap ini. Peringkat muncul setelah nilai akhir semua mapel yang ditampilkan lengkap.')
+    <div class="toolbar">
+        <span>{{ $period->name }} · {{ $schoolClass->name }}</span>
+        @if ($subjectOptions->count() > 1)
+            <form class="subject-filter" method="GET" action="{{ route('reports.exam-results.print', [$period, $schoolClass]) }}">
+                <label for="print-subject">Mata pelajaran</label>
+                <select id="print-subject" name="subject_id">
+                    <option value="">{{ $isTeacher ? 'Semua mapel yang diampu' : 'Semua mata pelajaran' }}</option>
+                    @foreach ($subjectOptions as $option)
+                        <option value="{{ $option->id }}" @selected($selectedSubject?->id === $option->id)>{{ $option->name }}</option>
+                    @endforeach
+                </select>
+                <button type="submit">Tampilkan</button>
+            </form>
+        @endif
+        <x-print-actions :filename="$printFilename" landscape :margin="10" />
+    </div>
 
     <main class="screen-results report-sheet" aria-labelledby="screen-results-title">
         <x-school-logo :school="$school" custom-only width="38" height="38" />
         <h1 id="screen-results-title">Rekap Hasil Ujian</h1>
         <p>{{ $school?->name ?? config('app.name') }} · {{ $period->academicYear->name }} · {{ $period->type->label() }}</p>
-        <p class="note">Geser tabel ke samping untuk melihat mapel lain. Rata-rata memakai nilai akhir yang tersedia. Peringkat muncul setelah nilai semua mapel lengkap.</p>
+        <p class="note">Geser tabel ke samping jika ada kolom yang belum terlihat. {{ $scoreNote }}</p>
         <div class="results-scroll" role="region" aria-labelledby="screen-results-title" tabindex="0">
             @include('reports.exam-results.table', ['groups' => $subjectGroups, 'compact' => true])
         </div>
@@ -99,8 +118,9 @@
                 <strong>Kelas</strong><span>: {{ $schoolClass->name }}</span>
                 <strong>Tahun Ajaran</strong><span>: {{ $period->academicYear->name }}</span>
                 <strong>Jenis Asesmen</strong><span>: {{ $period->type->label() }}</span>
+                @if ($selectedSubject)<strong>Mata Pelajaran</strong><span>: {{ $selectedSubject->name }}</span>@endif
             </div>
-            <p class="note">Seluruh mata pelajaran disusun berurutan per peserta. Rata-rata memakai nilai akhir yang tersedia. Peringkat muncul setelah nilai semua mapel lengkap.</p>
+            <p class="note">{{ $scoreNote }}</p>
         </header>
         <div>
             @include('reports.exam-results.print-table')

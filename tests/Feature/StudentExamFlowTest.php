@@ -1634,17 +1634,18 @@ class StudentExamFlowTest extends TestCase
             ->assertOk()->assertJsonPath('score', null)
             ->assertJsonPath('components.short_answer', 4)->assertJsonPath('components.essay', null);
         $this->assertNull($attempt->fresh()->score);
-        $before = $this->get($report)->assertOk()->assertSee('Menunggu koreksi')->assertSee('Sementara');
+        $committee = User::factory()->create(['role' => UserRole::Committee]);
+        $before = $this->actingAs($committee)->get($report)->assertOk()->assertSee('Menunggu koreksi')->assertSee('Sementara');
         $row = $before->viewData('rows')->firstWhere('student.id', $assignment->student_id);
         $this->assertSame(['multiple_choice' => 3.0, 'short_answer' => 4.0, 'essay' => null], $row['results'][$component->id]['components']);
         $this->assertSame(83.5, $row['average']);
         $this->assertNull($row['rank']);
 
-        $this->putJson(route('grading.update', $attempt), ['scores' => [$essay->id => 100]])
+        $this->actingAs($teacher)->putJson(route('grading.update', $attempt), ['scores' => [$essay->id => 100]])
             ->assertUnprocessable()->assertJsonValidationErrors('scores.'.$essay->id);
         $this->putJson(route('grading.update', $attempt), ['scores' => [$essay->id => 3]])
             ->assertOk()->assertJsonPath('score', '10.00')->assertJsonPath('components.essay', 3);
-        $after = $this->get($report)->assertOk()->assertDontSee('Menunggu koreksi');
+        $after = $this->actingAs($committee)->get($report)->assertOk()->assertDontSee('Menunggu koreksi');
         $row = $after->viewData('rows')->firstWhere('student.id', $assignment->student_id);
         $this->assertSame(['multiple_choice' => 3.0, 'short_answer' => 4.0, 'essay' => 3.0], $row['results'][$component->id]['components']);
         $this->assertSame(10.0, $row['results'][$component->id]['final']);
@@ -1691,6 +1692,65 @@ class StudentExamFlowTest extends TestCase
             $this->assertCount(1, $xpath->query('.//th[text()="Mapel Cetak '.$index.'"]', $screenTables[0]));
             $this->assertCount(1, $xpath->query('.//td[text()="Mapel Cetak '.$index.'"]', $tables[0]));
         }
+    }
+
+    public function test_core_results_filter_carries_through_to_print_and_teachers_only_access_assigned_components(): void
+    {
+        [$student, $assignment] = $this->makeExam();
+        $component = $assignment->assessmentSubject;
+        $class = $component->schoolClass;
+        $period = $component->assessmentPeriod;
+        $teacher = User::factory()->create(['role' => UserRole::Teacher]);
+        $otherTeacher = User::factory()->create(['role' => UserRole::Teacher]);
+        $class->update(['homeroom_teacher_user_id' => $teacher->id]);
+        $component->update(['teacher_user_id' => $teacher->id]);
+
+        $math = Subject::create(['code' => 'MTK-CETAK', 'name' => 'Matematika Cetak', 'is_active' => true]);
+        $otherComponent = $component->replicate()->fill(['subject_id' => $math->id, 'teacher_user_id' => $otherTeacher->id]);
+        $otherComponent->save();
+        $otherClass = $class->replicate()->fill(['name' => 'IX-3', 'homeroom_teacher_user_id' => null]);
+        $otherClass->save();
+        $component->replicate()->fill(['school_class_id' => $otherClass->id, 'teacher_user_id' => $otherTeacher->id])->save();
+        $otherPeriod = $period->replicate()->fill(['code' => 'AAS-LAIN', 'name' => 'Periode Guru Lain']);
+        $otherPeriod->save();
+        $otherComponent->replicate()->fill(['assessment_period_id' => $otherPeriod->id])->save();
+
+        $mathSession = $assignment->examSession->replicate()->fill(['assessment_subject_id' => $otherComponent->id]);
+        $mathSession->save();
+        $mathAssignment = $assignment->replicate()->fill([
+            'assessment_subject_id' => $otherComponent->id, 'exam_session_id' => $mathSession->id,
+        ]);
+        $mathAssignment->save();
+        foreach ([[$assignment, 67], [$mathAssignment, 93]] as [$entry, $score]) {
+            $entry->attempt()->create([
+                'status' => AttemptStatus::Submitted, 'score' => $score,
+                'started_at' => now(), 'submitted_at' => now(), 'device_session_hash' => str_repeat('b', 64),
+            ]);
+        }
+
+        $index = route('reports.exam-results.index');
+        $classReport = route('reports.exam-results.print', [$period, $class]);
+        $mathReport = route('reports.exam-results.print', [$period, $class, 'subject_id' => $math->id]);
+        $this->actingAs(User::factory()->create(['role' => UserRole::Committee]))
+            ->get(route('reports.exam-results.index', ['subject_id' => $math->id]))
+            ->assertOk()->assertSee($mathReport)->assertDontSee('Lihat/Cetak IX-3');
+        $filtered = $this->get($mathReport)->assertOk()->assertSee('rekap-nilai-ujian-inti-matematika-cetak')
+            ->assertSee('93,00')->assertDontSee('67,00');
+        $this->assertSame($math->id, $filtered->viewData('subjectGroups')[0]['subject']->subject_id);
+        $this->assertCount(1, $filtered->viewData('subjectGroups'));
+
+        $this->actingAs($teacher)->get($index)->assertOk()->assertSee($classReport)
+            ->assertSee('Semua mapel yang diampu')->assertDontSee('Matematika Cetak')
+            ->assertDontSee('Periode Guru Lain')->assertDontSee('Lihat/Cetak IX-3');
+        $own = $this->get($classReport)->assertOk()->assertSee('67,00')->assertDontSee('93,00')
+            ->assertDontSee('Matematika Cetak');
+        $this->assertSame(67.0, $own->viewData('rows')->first()['average']);
+        $this->assertSame([$component->id], array_keys($own->viewData('rows')->first()['results']));
+        $this->get($mathReport)->assertForbidden();
+        $this->get(route('reports.exam-results.print', [$period, $otherClass, 'subject_id' => $component->subject_id]))->assertForbidden();
+        $this->get(route('reports.exam-results.print', [$otherPeriod, $class]))->assertForbidden();
+        $this->get(route('reports.exam-results.index', ['subject_id' => $math->id]))->assertOk()->assertDontSee($classReport);
+        $this->actingAs($student)->get($mathReport)->assertForbidden();
     }
 
     public function test_shared_core_passages_are_grouped_and_numbered_in_the_actual_exam(): void

@@ -13,20 +13,26 @@
     <section class="rounded-3xl border border-white/10 bg-white/[0.035] p-6 md:p-8">
         <p class="text-xs font-semibold uppercase tracking-[0.18em] text-emerald-300">ATS · ASAS · AAT · UUB · Lainnya</p>
         <h2 class="mt-2 text-2xl font-semibold text-white">Hasil seluruh periode ujian</h2>
-        <p class="mt-3 max-w-3xl text-sm leading-6 text-slate-400">Pilih tahun pelajaran, jenis asesmen, dan status periode. Rekap menampilkan nilai PG, Isian Singkat, Esai, dan nilai akhir setiap mapel. Koreksi guru otomatis terlihat saat rekap dibuka kembali.</p>
+        <p class="mt-3 max-w-3xl text-sm leading-6 text-slate-400">Pilih mapel, lalu buka rekap kelas untuk melihat atau mencetak nilainya. Hasil koreksi terbaru terlihat saat rekap dibuka kembali.</p>
 
-        <form method="GET" class="mt-6 grid gap-3 rounded-2xl border border-white/10 bg-slate-950/40 p-4 md:grid-cols-4">
-            <select name="academic_year_id" class="rounded-xl border border-white/10 bg-slate-950 px-4 py-3 text-sm">
+        <form method="GET" class="mt-6 grid gap-3 rounded-2xl border border-white/10 bg-slate-950/40 p-4 sm:grid-cols-2 xl:grid-cols-5">
+            <select name="academic_year_id" aria-label="Tahun pelajaran" class="min-w-0 rounded-xl border border-white/10 bg-slate-950 px-4 py-3 text-sm">
                 <option value="">Semua tahun pelajaran</option>
                 @foreach ($academicYears as $year)<option value="{{ $year->id }}" @selected(($filters['academic_year_id'] ?? '') == $year->id)>{{ $year->name }}{{ $year->is_active ? ' · Aktif' : '' }}</option>@endforeach
             </select>
-            <select name="type" class="rounded-xl border border-white/10 bg-slate-950 px-4 py-3 text-sm">
+            <select name="type" aria-label="Jenis asesmen" class="min-w-0 rounded-xl border border-white/10 bg-slate-950 px-4 py-3 text-sm">
                 <option value="">Semua jenis asesmen</option>
                 @foreach ($assessmentTypes as $type)<option value="{{ $type->value }}" @selected(($filters['type'] ?? '') === $type->value)>{{ $typeLabels[$type->value] }}</option>@endforeach
             </select>
-            <select name="status" class="rounded-xl border border-white/10 bg-slate-950 px-4 py-3 text-sm">
+            <select name="status" aria-label="Status periode" class="min-w-0 rounded-xl border border-white/10 bg-slate-950 px-4 py-3 text-sm">
                 <option value="">Semua status periode</option>
                 @foreach ($periodStatuses as $status)<option value="{{ $status->value }}" @selected(($filters['status'] ?? '') === $status->value)>{{ $statusLabels[$status->value] }}</option>@endforeach
+            </select>
+            <select name="subject_id" aria-label="Mata pelajaran" class="min-w-0 rounded-xl border border-white/10 bg-slate-950 px-4 py-3 text-sm">
+                <option value="">{{ auth()->user()->role === \App\Enums\UserRole::Teacher ? 'Semua mapel yang diampu' : 'Semua mata pelajaran' }}</option>
+                @foreach ($subjectOptions as $subject)
+                    <option value="{{ $subject->id }}" @selected(($filters['subject_id'] ?? null) == $subject->id)>{{ $subject->name }}</option>
+                @endforeach
             </select>
             <div class="flex items-center gap-3"><button class="rounded-xl bg-emerald-400 px-4 py-3 text-sm font-semibold text-slate-950">Tampilkan</button><a href="{{ route('reports.exam-results.index') }}" class="text-sm text-slate-400">Reset</a></div>
         </form>
@@ -45,7 +51,7 @@
                         </div>
                         <div class="flex flex-wrap gap-2">
                             @forelse ($period->accessibleClasses as $class)
-                                <a href="{{ route('reports.exam-results.print', [$period, $class]) }}" target="_blank" class="rounded-xl border border-emerald-400/20 bg-emerald-400/10 px-4 py-2 text-xs font-medium text-emerald-200 hover:bg-emerald-400/20">Lihat/Cetak {{ $class->name }}</a>
+                                <a href="{{ route('reports.exam-results.print', [$period, $class, 'subject_id' => $filters['subject_id'] ?? null]) }}" target="_blank" rel="noopener" class="rounded-xl border border-emerald-400/20 bg-emerald-400/10 px-4 py-2 text-xs font-medium text-emerald-200 hover:bg-emerald-400/20">Lihat/Cetak {{ $class->name }}</a>
                             @empty
                                 <span class="text-xs text-slate-500">Tidak ada kelas yang dapat diakses oleh akun ini.</span>
                             @endforelse
