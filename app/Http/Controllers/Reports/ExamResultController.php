@@ -15,8 +15,10 @@ use App\Models\ExamAttempt;
 use App\Models\SchoolClass;
 use App\Models\SchoolProfile;
 use App\Models\Student;
+use App\Models\Subject;
 use App\Models\User;
 use App\Services\Exams\ExamScoreCalculator;
+use Illuminate\Contracts\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Validation\Rule;
@@ -30,30 +32,39 @@ class ExamResultController extends Controller
             'academic_year_id' => ['nullable', 'integer', 'exists:academic_years,id'],
             'type' => ['nullable', Rule::enum(AssessmentType::class)],
             'status' => ['nullable', Rule::enum(PeriodStatus::class)],
+            'subject_id' => ['nullable', 'integer', 'min:1'],
         ]);
+        $user = $request->user();
+        $subjectId = $filters['subject_id'] ?? null;
+        $components = fn (Builder $query) => $this->visibleComponents($query, $user)
+            ->when($subjectId, fn (Builder $query, $id) => $query->where('subject_id', $id));
 
         $periods = AssessmentPeriod::query()
             ->when($filters['academic_year_id'] ?? null, fn ($query, $year) => $query->where('academic_year_id', $year))
             ->when($filters['type'] ?? null, fn ($query, $type) => $query->where('type', $type))
             ->when($filters['status'] ?? null, fn ($query, $status) => $query->where('status', $status))
-            ->with(['academicYear', 'assessmentSubjects.schoolClass'])
+            ->when($user->role === UserRole::Teacher || $subjectId !== null,
+                fn (Builder $query) => $query->whereHas('assessmentSubjects', $components))
+            ->with(['academicYear', 'assessmentSubjects' => $components, 'assessmentSubjects.schoolClass'])
             ->latest('ends_on')
             ->paginateForDisplay()
             ->withQueryString();
 
-        $periods->getCollection()->each(function (AssessmentPeriod $period) use ($request): void {
+        $periods->getCollection()->each(function (AssessmentPeriod $period): void {
             $classes = $period->assessmentSubjects
                 ->pluck('schoolClass')
                 ->filter()
                 ->unique('id')
-                ->sortBy('name')
-                ->filter(fn (SchoolClass $schoolClass) => $this->canPrint($request->user(), $schoolClass));
+                ->sortBy('name');
             $period->setRelation('accessibleClasses', $classes->values());
         });
 
         return view('reports.exam-results.index', [
             'periods' => $periods,
             'academicYears' => AcademicYear::query()->orderByDesc('starts_on')->get(),
+            'subjectOptions' => Subject::query()
+                ->whereHas('assessmentSubjects', fn (Builder $query) => $this->visibleComponents($query, $user))
+                ->orderBy('name')->get(['id', 'name']),
             'assessmentTypes' => AssessmentType::cases(),
             'periodStatuses' => PeriodStatus::cases(),
             'filters' => $filters,
@@ -66,17 +77,21 @@ class ExamResultController extends Controller
         SchoolClass $schoolClass,
         ExamScoreCalculator $calculator,
     ): View {
-        abort_unless($this->canPrint($request->user(), $schoolClass), 403);
+        $filters = $request->validate(['subject_id' => ['nullable', 'integer', 'min:1']]);
+        $subjectId = isset($filters['subject_id']) ? (int) $filters['subject_id'] : null;
+        $user = $request->user();
 
-        $subjects = AssessmentSubject::query()
-            ->with(['subject', 'questions:id,assessment_subject_id,question_type,points'])
+        $options = $this->visibleComponents(AssessmentSubject::query(), $user)
+            ->with('subject')
             ->where('assessment_period_id', $assessmentPeriod->id)
             ->where('school_class_id', $schoolClass->id)
             ->get()
             ->sortBy(fn (AssessmentSubject $component) => $component->subject->name)
             ->values();
+        $subjects = $subjectId === null ? $options : $options->where('subject_id', $subjectId)->values();
 
-        abort_if($subjects->isEmpty(), 404);
+        abort_if($subjects->isEmpty(), $user->role === UserRole::Teacher ? 403 : 404);
+        $subjects->load('questions:id,assessment_subject_id,question_type,points');
 
         $students = Student::query()
             ->where('school_class_id', $schoolClass->id)
@@ -157,6 +172,9 @@ class ExamResultController extends Controller
             'period' => $assessmentPeriod->loadMissing('academicYear'),
             'schoolClass' => $schoolClass->loadMissing('homeroomTeacher'),
             'subjectGroups' => $subjectGroups,
+            'subjectOptions' => $options->pluck('subject'),
+            'selectedSubject' => $subjectId === null ? null : $subjects->first()->subject,
+            'isTeacher' => $user->role === UserRole::Teacher,
             'printColumns' => array_intersect_key($this->scoreColumnLabels(), array_replace(...array_column($subjectGroups, 'columns'))),
             'rows' => $rows,
             'school' => $school,
@@ -172,6 +190,7 @@ class ExamResultController extends Controller
             $types = $subject->questions->map(fn ($question) => $question->question_type->value)->all();
             $columns = array_intersect_key($labels, array_fill_keys($types, true) + ($componentsBySubject[$subject->id] ?? []));
             $columns['final'] = 'Nilai Akhir';
+
             return ['subject' => $subject, 'columns' => $columns];
         })->all();
     }
@@ -186,9 +205,9 @@ class ExamResultController extends Controller
         ];
     }
 
-    private function canPrint(User $user, SchoolClass $schoolClass): bool
+    private function visibleComponents(Builder $query, User $user): Builder
     {
-        return in_array($user->role, [UserRole::SuperAdmin, UserRole::Committee], true)
-            || ($user->role === UserRole::Teacher && $schoolClass->homeroom_teacher_user_id === $user->id);
+        return $query->when($user->role === UserRole::Teacher,
+            fn (Builder $query) => $query->where('teacher_user_id', $user->id));
     }
 }
