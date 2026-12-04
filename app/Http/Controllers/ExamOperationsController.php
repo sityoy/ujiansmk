@@ -355,7 +355,7 @@ class ExamOperationsController extends Controller
             'scope' => [
                 $component->assessmentPeriod->name.' · '.$component->assessmentPeriod->academicYear->name,
                 $examSession->formattedWindow().' · '.$examSession->duration_minutes.' menit',
-                $examSession->kind->value === 'makeup' ? 'Susulan' : 'Reguler',
+                $examSession->makeup_mode?->label() ?? ($examSession->kind->value === 'makeup' ? 'Susulan' : 'Reguler'),
                 isset($filters['status']) ? 'Status peserta '.self::PARTICIPANT_LABELS[$filters['status']] : null,
                 isset($filters['q']) ? 'Pencarian peserta “'.$filters['q'].'”' : null,
             ],

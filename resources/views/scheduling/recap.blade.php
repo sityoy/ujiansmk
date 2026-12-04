@@ -40,6 +40,9 @@
         .location + .location { margin-top: 4px; }
         .is-draft { color: #854d0e; font-weight: 700; }
         .note { margin-bottom: 0; color: #475569; }
+        .subtle { display: block; font-size: 11px; color: #475569; }
+        .compact td, .compact th { padding: 5px; overflow-wrap: break-word; }
+        .document-export .screen-only { display: none; }
         tr { break-inside: avoid; }
         @media screen {
             .table-wrap table { min-width: 840px; }
@@ -48,7 +51,7 @@
         @page { size: A4 landscape; margin: 10mm; }
         @media print {
             body { padding: 0; background: white; }
-            .tools { display: none; }
+            .tools, .screen-only { display: none; }
             .sheet { margin: 0; padding: 0; border: 0; max-width: none; }
             .table-wrap { overflow: visible; }
         }
@@ -63,8 +66,15 @@
                 <span class="paper-size">A4 lanskap (297 × 210 mm)</span>
             @endif
         </div>
+        <nav class="filters" aria-label="Tampilan rekap">
+            <a class="button {{ $detailed ? 'primary' : '' }}" @if ($detailed) aria-current="page" @endif
+                href="{{ route('scheduling.recap', ['detail' => 1] + $filters) }}">Rekap detail</a>
+            <a class="button {{ $detailed ? '' : 'primary' }}" @unless ($detailed) aria-current="page" @endunless
+                href="{{ route('scheduling.recap', \Illuminate\Support\Arr::except($filters, ['detail', 'rombel_id'])) }}">Jadwal pengumuman</a>
+        </nav>
         <form method="GET" action="{{ route('scheduling.recap') }}" class="filters">
-            @foreach (Illuminate\Support\Arr::only($filters, ['academic_year_id', 'session_subject_id', 'session_id', 'month', 'year']) as $key => $value)
+            @if ($detailed)<input type="hidden" name="detail" value="1">@endif
+            @foreach (Illuminate\Support\Arr::only($filters, ['academic_year_id', 'session_subject_id', 'session_id', 'month', 'year', 'session_weekday']) as $key => $value)
                 <input type="hidden" name="{{ $key }}" value="{{ $value }}">
             @endforeach
             <label>Periode
@@ -83,6 +93,16 @@
                     @endforeach
                 </select>
             </label>
+            @if ($detailed)
+                <label>Rombel
+                    <select name="rombel_id">
+                        <option value="">Semua rombel</option>
+                        @foreach ($rombels as $rombel)
+                            <option value="{{ $rombel->id }}" @selected((int) ($filters['rombel_id'] ?? 0) === $rombel->id)>{{ $rombel->name }} · {{ $rombel->academicYear->name }}</option>
+                        @endforeach
+                    </select>
+                </label>
+            @endif
             <label>Hari dan tanggal ujian
                 <select name="session_date">
                     <option value="">Semua tanggal jadwal</option>
@@ -111,7 +131,7 @@
                 </select>
             </label>
             <button class="button primary">Tampilkan</button>
-            <a class="button" href="{{ route('scheduling.recap') }}">Reset</a>
+            <a class="button" href="{{ route('scheduling.recap', $detailed ? ['detail' => 1] : []) }}">Reset</a>
         </form>
         @if ($sessionCount)
             <p>Untuk pengumuman siswa, pilih status <strong>Terbit atau aktif</strong>. Unduhan mengikuti filter di atas. Beberapa halaman PNG diunduh sebagai ZIP.</p>
@@ -126,7 +146,7 @@
 
     <main class="sheet report-sheet" data-print-content data-print-table-pages aria-label="Rekap Jadwal Ujian">
         <header class="brand" data-print-block>
-            <x-school-print-heading :school="$school" title="REKAP JADWAL UJIAN" />
+            <x-school-print-heading :school="$school" :title="$detailed ? 'REKAP DETAIL UJIAN' : 'REKAP JADWAL UJIAN'" />
         </header>
         <div class="meta" data-print-block>
             <p><strong>{{ $scope }}</strong></p>
@@ -139,6 +159,9 @@
         @if ($hasDraft)
             <p class="draft-note" data-print-block><strong>Rekap memuat jadwal draf.</strong> Tunggu penerbitan panitia sebelum menggunakan jadwal yang berstatus Draf.</p>
         @endif
+        @if ($detailed && $sessionCount)
+            @include('scheduling.partials.recap-detail')
+        @else
         @forelse ($groups as $group)
             <div class="table-wrap" role="region" aria-label="{{ $group['period'] }}" tabindex="0">
                 <table aria-label="{{ $group['period'] }}">
@@ -182,6 +205,7 @@
         @endforelse
         @if ($sessionCount)
             <p class="note" data-print-block>Jadwal dengan mapel, waktu, durasi, jenis, dan status yang sama digabung per kelas. Jumlah peserta mencakup semua sesi yang digabung.</p>
+        @endif
         @endif
     </main>
     @if ($sessionCount)

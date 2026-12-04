@@ -164,9 +164,9 @@
                 <h2 class="mt-2 text-xl font-semibold text-white">Jadwal reguler dan susulan</h2>
                 <p class="mt-1 text-xs text-slate-500">Jadwal dikelompokkan per mapel dan tingkat, jumlah kelompok per halaman dapat dipilih. Buka pengaturan untuk mengatur seluruh rombel sekaligus.</p>
             </div>
-            <a href="{{ route('scheduling.recap', \Illuminate\Support\Arr::only($sessionFilters, ['session_period_id', 'session_class_id', 'session_search', 'academic_year_id', 'session_subject_id', 'session_id', 'month', 'year', 'schedule_section']) + array_filter(['session_date' => $sessionFilters['date'] ?? null, 'session_weekday' => $sessionFilters['weekday'] ?? null, 'session_kind' => $sessionFilters['session_kind'] ?? null, 'session_status' => $sessionFilters['status'] ?? null])) }}"
+            <a href="{{ route('scheduling.recap', \Illuminate\Support\Arr::only($sessionFilters, ['session_period_id', 'session_class_id', 'session_search', 'academic_year_id', 'session_subject_id', 'session_id', 'month', 'year', 'schedule_section']) + array_filter(['detail' => 1, 'rombel_id' => $sessionFilters['session_class_id'] ?? null, 'session_date' => $sessionFilters['date'] ?? null, 'session_weekday' => $sessionFilters['weekday'] ?? null, 'session_kind' => $sessionFilters['session_kind'] ?? null, 'session_status' => $sessionFilters['status'] ?? null])) }}"
                 class="inline-flex rounded-xl border border-cyan-400/35 bg-cyan-400/10 px-4 py-2.5 text-sm font-semibold text-cyan-200">
-                Rekap Jadwal Ujian
+                {{ isset($sessionFilters['schedule_section']) ? 'Rekap '.\App\Support\ExamSessionFilters::SECTIONS[$sessionFilters['schedule_section']] : 'Rekap Jadwal Ujian' }}
             </a>
         </div>
 

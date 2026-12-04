@@ -4,6 +4,8 @@ namespace Tests\Feature;
 
 use App\Enums\AssessmentType;
 use App\Enums\AssignmentStatus;
+use App\Enums\AttemptStatus;
+use App\Enums\MakeupMode;
 use App\Enums\PeriodStatus;
 use App\Enums\Semester;
 use App\Enums\SessionKind;
@@ -263,6 +265,60 @@ class SchedulingManagementTest extends TestCase
                 ->assertSee('Kampus Utama')->assertSee('Kampus Timur')
                 ->assertDontSee('Lab Jadwal Berikutnya')->assertDontSee('Lab A')->assertDontSee('Lab B');
         }
+    }
+
+    public function test_detailed_recap_splits_makeup_and_counts_each_participant_status_by_session(): void
+    {
+        $this->withoutVite();
+        $committee = User::factory()->create(['role' => UserRole::Committee]);
+        [$component, $regular, $required] = $this->makeSchedule();
+        $required->update(['makeup_mode' => MakeupMode::Required, 'room_name' => 'Lab Wajib']);
+        $special = $required->replicate()->fill(['makeup_mode' => MakeupMode::Subject, 'room_name' => 'Lab Khusus']);
+        $special->save();
+        $required->replicate()->fill(['makeup_mode' => null])->save();
+
+        foreach ([
+            [$required, AssignmentStatus::Scheduled, null, false],
+            [$required, AssignmentStatus::Absent, null, false],
+            [$special, AssignmentStatus::Started, AttemptStatus::InProgress, true],
+            [$special, AssignmentStatus::Completed, AttemptStatus::Submitted, false],
+            [$special, AssignmentStatus::Started, AttemptStatus::Terminated, false],
+            [$regular, AssignmentStatus::Started, AttemptStatus::InProgress, false],
+            [$regular, AssignmentStatus::Cancelled, null, false],
+        ] as $index => [$session, $status, $attempt, $locked]) {
+            $student = Student::create([
+                'school_class_id' => $component->school_class_id, 'student_number' => 'RECAP-'.$index,
+                'full_name' => 'Nama Siswa Privat '.$index, 'is_active' => true,
+            ]);
+            $assignment = ExamAssignment::create([
+                'assessment_subject_id' => $component->id, 'student_id' => $student->id,
+                'exam_session_id' => $session->id, 'status' => $status, 'assigned_at' => now(),
+            ]);
+            if ($attempt) {
+                $assignment->attempt()->create([
+                    'status' => $attempt, 'started_at' => now(), 'device_session_hash' => str_repeat('a', 64),
+                    'security_locked_at' => $locked ? now() : null,
+                ]);
+            }
+        }
+
+        $this->actingAs($committee)->get(route('scheduling.recap', ['detail' => 1]))
+            ->assertOk()
+            ->assertViewHas('participantTotals', [
+                'total' => 6, 'pending' => 1, 'working' => 1, 'locked' => 1, 'completed' => 1, 'absent' => 1, 'stopped' => 1,
+            ])
+            ->assertViewHas('sectionSummary', fn ($summary) => $summary->count() === 4
+                && $summary['subject']['stats']['total'] === 3 && $summary['unclassified']['stats']['total'] === 0)
+            ->assertSee('Lab Khusus')->assertSee('Lab Wajib')->assertSee('Jadwal asal')
+            ->assertSee(route('operations.sessions.recap', $special))
+            ->assertDontSee('Nama Siswa Privat');
+        $this->get(route('scheduling.recap', [
+            'detail' => 1, 'schedule_section' => 'required', 'rombel_id' => $component->school_class_id,
+        ]))->assertOk()->assertViewHas('sessionCount', 1)
+            ->assertSee('Lab Wajib')->assertDontSee('Lab Khusus')->assertDontSee(route('operations.sessions.recap', $special));
+        $this->get(route('scheduling.index', ['schedule_section' => 'required']))
+            ->assertOk()->assertSee('Rekap Wajib Susulan')->assertSee('detail=1', false);
+        $this->get(route('scheduling.recap'))->assertOk()->assertDontSee('Lab Wajib')->assertDontSee('Nama Siswa Privat');
     }
 
     public function test_schedule_recap_filters_the_table_and_share_text_by_start_day_in_wib(): void
