@@ -734,6 +734,7 @@ class SchedulingController extends Controller
             ->with('period_makeup_result', [
                 'period_id' => $assessmentPeriod->id,
                 'subject_ids' => $settings['makeup_subject_ids'] ?? [],
+                'subjects' => $result['subjects'],
                 'mode' => $settings['makeup_mode'],
                 'message' => $message,
             ]);

@@ -1252,6 +1252,57 @@ class GroupedSchedulingTest extends TestCase
         $this->assertSame(4, ExamSession::query()->where('kind', SessionKind::Makeup)->count());
     }
 
+    public function test_special_makeup_reports_each_subject_and_uses_an_early_closed_source(): void
+    {
+        [$components, $campus] = $this->makeComponents();
+        $kik = $components[0];
+        $kik->subject->update(['code' => 'KIK', 'name' => 'Kreativitas, Inovasi dan Kewirausahaan']);
+        $ekbSubject = Subject::create(['code' => 'EKB', 'name' => 'Ekonomi dan Bisnis', 'is_active' => true]);
+        $ekb = $kik->replicate()->fill(['subject_id' => $ekbSubject->id]);
+        $ekb->save();
+        foreach ([[$kik, '14:00:00'], [$ekb, '16:30:00']] as [$component, $time]) {
+            $this->post(route('scheduling.sessions.store'), [
+                ...$this->scheduleData($component, $campus),
+                'scope' => 'class', 'starts_at' => '2026-11-11 '.$time,
+            ])->assertSessionHasNoErrors();
+        }
+
+        $this->travelTo(now()->setTime(14, 30));
+        $kikSource = $kik->examSessions()->sole();
+        $kikSource->update(['status' => SessionStatus::Closed]);
+        $ekbSource = $ekb->examSessions()->sole();
+        $period = $kik->assessmentPeriod;
+        $makeupRoute = route('scheduling.periods.makeup', $period);
+        $input = [
+            'campus_id' => $campus->id, 'makeup_starts_on' => '2026-11-11', 'makeup_ends_on' => '2026-11-11',
+            'makeup_start_time' => '14:35', 'makeup_end_time' => '15:55', 'makeup_status' => 'published',
+            'makeup_mode' => 'subject', 'makeup_subject_ids' => [$kik->subject_id, $ekbSubject->id],
+        ];
+
+        $this->post($makeupRoute, [...$input, 'makeup_end_time' => '15:00'])->assertSessionHasNoErrors()
+            ->assertSessionHas('period_makeup_result.subjects.'.$kik->subject_id, [
+                'sessions' => 0, 'participants' => 0, 'remaining' => 1, 'ended' => true,
+            ]);
+        $this->post($makeupRoute, $input)->assertSessionHasNoErrors()
+            ->assertSessionHas('period_makeup_result.subjects.'.$kik->subject_id, [
+                'sessions' => 1, 'participants' => 1, 'remaining' => 0, 'ended' => true,
+            ])
+            ->assertSessionHas('period_makeup_result.subjects.'.$ekbSubject->id, [
+                'sessions' => 0, 'participants' => 0, 'remaining' => 0, 'ended' => false,
+            ]);
+        $this->get(route('scheduling.index'))->assertOk()
+            ->assertSee('Lihat jadwal KIK')
+            ->assertSee('Lihat jadwal EKB')
+            ->assertSee('Mapel ini belum memiliki sesi asal yang sudah berakhir.');
+
+        $makeup = $kik->assignments()->sole()->examSession;
+        $this->assertSame(SessionKind::Makeup, $makeup->kind);
+        $this->assertSame('14:35', $makeup->starts_at->format('H:i'));
+        $this->assertSame($ekbSource->id, $ekb->assignments()->sole()->exam_session_id);
+        $this->get(route('scheduling.index', ['schedule_section' => 'subject', 'session_period_id' => $period->id]))
+            ->assertOk()->assertViewHas('components', fn ($items) => $items->count() === 1 && $items->first()->id === $kik->id);
+    }
+
     private function scheduleData(AssessmentSubject $component, Campus $campus): array
     {
         return [

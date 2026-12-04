@@ -11,6 +11,8 @@
     $makeupResult = session('period_makeup_result.period_id') === $period->id
         && session('period_makeup_result.mode') === $mode ? session('period_makeup_result.message') : null;
     $scheduledSubjects = $makeupResult ? session('period_makeup_result.subject_ids', []) : [];
+    $subjectResults = $makeupResult && $isSubject ? session('period_makeup_result.subjects', []) : [];
+    $scheduleFilters = ['session_period_id' => $period->id, 'schedule_section' => $mode];
     $selectedSubjects = $editingMakeup ? (array) old('makeup_subject_ids', []) : $scheduledSubjects;
     $makeupSubjectId = count($scheduledSubjects) === 1 ? $scheduledSubjects[0] : null;
     $firstMakeupDate = $editingMakeup ? old('makeup_starts_on') : now()->toDateString();
@@ -24,7 +26,29 @@
     @endif
     @if ($makeupResult)
         <p class="mt-3 text-sm text-cyan-200" role="status">{{ $makeupResult }}</p>
-        <a href="{{ route('scheduling.index', ['session_period_id' => $period->id, 'schedule_section' => $mode, 'session_subject_id' => $makeupSubjectId]) }}#sesi-ujian"
+        @if ($subjectResults)
+            <ul class="mt-2 divide-y divide-white/10">
+                @foreach ($makeupSubjects->whereIn('id', array_keys($subjectResults)) as $subject)
+                    @php($result = $subjectResults[$subject->id])
+                    <li class="flex flex-wrap justify-between gap-2 py-2 text-xs">
+                        <div>
+                            <p class="font-semibold text-white">{{ $subject->code }} · {{ $subject->name }}</p>
+                            @if ($result['participants'])
+                                <p class="text-cyan-200">{{ $result['participants'] }} penugasan peserta masuk jadwal · {{ $result['sessions'] }} sesi baru</p>
+                            @endif
+                            @if ($result['remaining'])
+                                <p class="text-amber-200">{{ $result['remaining'] }} penugasan belum dijadwalkan. Perpanjang rentang jam atau tanggal susulan.</p>
+                            @elseif (! $result['participants'])
+                                <p class="text-slate-300">{{ $result['ended'] ? 'Belum ada peserta yang perlu dipindahkan dari sesi asal yang sudah selesai.' : 'Mapel ini belum memiliki sesi asal yang sudah berakhir.' }}</p>
+                            @endif
+                        </div>
+                        <a href="{{ route('scheduling.index', $scheduleFilters + ['session_subject_id' => $subject->id]) }}#sesi-ujian"
+                            class="font-semibold text-cyan-300 underline">Lihat jadwal {{ $subject->code }}</a>
+                    </li>
+                @endforeach
+            </ul>
+        @endif
+        <a href="{{ route('scheduling.index', $scheduleFilters + ['session_subject_id' => $makeupSubjectId]) }}#sesi-ujian"
             class="mt-2 inline-block text-xs font-semibold text-cyan-300 underline">Lihat jadwal susulan periode ini</a>
     @endif
     @if ($editingMakeup && $errors->periodMakeup->any())
