@@ -214,5 +214,5 @@
             <button class="rounded-xl bg-amber-400 px-5 py-3 text-sm font-semibold text-slate-950">Pindahkan ke susulan</button>
         </form>
     </section>
-    <script src="{{ asset('js/exam-scheduling.js') }}" defer></script>
+    <script src="{{ asset('js/exam-scheduling.js') }}?v=2" defer></script>
 @endsection

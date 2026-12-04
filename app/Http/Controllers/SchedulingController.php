@@ -6,6 +6,7 @@ use App\Enums\AssessmentType;
 use App\Enums\AssignmentStatus;
 use App\Enums\PeriodStatus;
 use App\Enums\Semester;
+use App\Enums\MakeupMode;
 use App\Enums\SessionKind;
 use App\Enums\SessionStatus;
 use App\Enums\UserRole;
@@ -56,7 +57,10 @@ class SchedulingController extends Controller
                 'schoolClass', 'teacher',
                 'examSessions' => fn ($query) => $query
                     ->with(['campus', 'assessmentSubject.schoolClass'])
-                    ->withExists('makeupSessions')
+                    ->withExists([
+                        'makeupSessions',
+                        'assignments as has_started_attempt' => fn ($assignments) => $assignments->whereHas('attempt'),
+                    ])
                     ->withCount([
                         'assignments',
                         'assignments as participant_count' => fn ($assignments) => $assignments->visibleInRoster(),
@@ -363,9 +367,11 @@ class SchedulingController extends Controller
             }
         }, 3);
 
-        return back()->with('status', $wholeGrade
-            ? 'Jadwal bersama berhasil dibuat. Siswa aktif yang belum memiliki penugasan ditempatkan ke sesi reguler masing-masing rombel.'
-            : 'Sesi ujian berhasil dijadwalkan.');
+        return back()->with('status', match (true) {
+            $request->input('kind') === SessionKind::Makeup->value => 'Jadwal susulan berhasil dibuat.',
+            $wholeGrade => 'Jadwal bersama berhasil dibuat. Siswa aktif yang belum memiliki penugasan ditempatkan ke sesi reguler masing-masing rombel.',
+            default => 'Sesi ujian berhasil dijadwalkan.',
+        });
     }
 
     public function updateSession(Request $request, ExamSession $examSession): RedirectResponse
@@ -389,7 +395,7 @@ class SchedulingController extends Controller
                 $validated = $this->validatedSessionData($data, $session->assessmentSubject, $session, $group->modelKeys());
                 $this->assertSessionUpdate($session, $validated);
                 $room = Str::lower($validated['room_name'] ?? '');
-                if ($room !== '' && in_array($room, $rooms, true)) {
+                if ($validated['kind'] === SessionKind::Regular->value && $room !== '' && in_array($room, $rooms, true)) {
                     throw ValidationException::withMessages(['rooms' => 'Gunakan ruangan berbeda untuk rombel yang mengikuti jadwal bersamaan.']);
                 }
                 $rooms[] = $room;
@@ -424,12 +430,17 @@ class SchedulingController extends Controller
             ]);
         }
 
+        if ($validated['kind'] === SessionKind::Makeup->value) {
+            return;
+        }
+
         $assignedStudentIds = $session->assignments()->pluck('student_id');
         if ($assignedStudentIds->isNotEmpty() && ExamAssignment::query()
             ->whereIn('student_id', $assignedStudentIds)
             ->where('exam_session_id', '!=', $session->id)
             ->whereIn('status', [AssignmentStatus::Scheduled, AssignmentStatus::Started])
             ->whereHas('examSession', fn ($query) => $query
+                ->where('kind', SessionKind::Regular)
                 ->where('starts_at', '<', $validated['ends_at'])->where('ends_at', '>', $validated['starts_at']))->exists()) {
             throw ValidationException::withMessages([
                 'starts_at' => 'Perubahan ditolak karena ada peserta yang mempunyai ujian lain pada waktu tersebut.',
@@ -446,6 +457,7 @@ class SchedulingController extends Controller
         $validated = $request->validate([
             'campus_id' => ['required', Rule::exists('campuses', 'id')->where('is_active', true)],
             'kind' => ['required', Rule::enum(SessionKind::class)],
+            'makeup_mode' => ['nullable', Rule::enum(MakeupMode::class)],
             'source_session_id' => ['nullable', 'exists:exam_sessions,id'],
             'room_name' => ['nullable', 'string', 'max:100'],
             'status' => ['required', Rule::enum(SessionStatus::class)],
@@ -489,35 +501,8 @@ class SchedulingController extends Controller
             ]);
         }
 
-        $classConflict = ExamSession::query()->lockForUpdate()
-            ->whereNotIn('id', $excludedSessionIds)
-            ->when($currentSession, fn ($query) => $query->where('id', '!=', $currentSession->id))
-            ->where('starts_at', '<', $endsAt)
-            ->where('ends_at', '>', $startsAt)
-            ->whereHas('assessmentSubject', fn ($query) => $query
-                ->where('school_class_id', $component->school_class_id))
-            ->exists();
-
-        if ($classConflict) {
-            throw ValidationException::withMessages([
-                'starts_at' => 'Kelas tersebut sudah memiliki ujian lain pada waktu yang bertabrakan.',
-            ]);
-        }
-
-        if (! empty($validated['room_name'])) {
-            $overlappingRoomSessions = ExamSession::query()->lockForUpdate()
-                ->whereNotIn('id', $excludedSessionIds)
-                ->when($currentSession, fn ($query) => $query->where('id', '!=', $currentSession->id))
-                ->where('campus_id', $validated['campus_id'])
-                ->whereRaw('LOWER(room_name) = ?', [Str::lower(trim($validated['room_name']))])
-                ->where('starts_at', '<', $endsAt)
-                ->where('ends_at', '>', $startsAt);
-
-            if ($this->hasRoomConflict($overlappingRoomSessions, $component, $isMakeup)) {
-                throw ValidationException::withMessages([
-                    'room_name' => 'Ruangan tersebut sudah dipakai oleh sesi lain pada waktu yang sama.',
-                ]);
-            }
+        if (! $isMakeup) {
+            $this->assertRegularSessionAvailability($validated, $component, $startsAt, $endsAt, $currentSession, $excludedSessionIds);
         }
 
         if ($isMakeup) {
@@ -550,6 +535,7 @@ class SchedulingController extends Controller
             }
         }
 
+        $validated['makeup_mode'] = $isMakeup ? ($validated['makeup_mode'] ?? $currentSession?->makeup_mode?->value) : null;
         $validated['room_name'] = filled($validated['room_name'] ?? null)
             ? trim($validated['room_name'])
             : null;
@@ -560,13 +546,55 @@ class SchedulingController extends Controller
         return $validated;
     }
 
-    private function hasRoomConflict(Builder $overlappingSessions, AssessmentSubject $component, bool $isMakeup): bool
+    private function assertRegularSessionAvailability(
+        array $validated,
+        AssessmentSubject $component,
+        Carbon $startsAt,
+        Carbon $endsAt,
+        ?ExamSession $currentSession,
+        array $excludedSessionIds,
+    ): void {
+        $classConflict = ExamSession::query()->lockForUpdate()
+            ->whereNotIn('id', $excludedSessionIds)
+            ->where('kind', SessionKind::Regular)
+            ->when($currentSession, fn ($query) => $query->where('id', '!=', $currentSession->id))
+            ->where('starts_at', '<', $endsAt)
+            ->where('ends_at', '>', $startsAt)
+            ->whereHas('assessmentSubject', fn ($query) => $query
+                ->where('school_class_id', $component->school_class_id))
+            ->exists();
+
+        if ($classConflict) {
+            throw ValidationException::withMessages([
+                'starts_at' => 'Kelas tersebut sudah memiliki ujian lain pada waktu yang bertabrakan.',
+            ]);
+        }
+
+        if (! empty($validated['room_name'])) {
+            $overlappingRoomSessions = ExamSession::query()->lockForUpdate()
+                ->whereNotIn('id', $excludedSessionIds)
+                ->where('kind', SessionKind::Regular)
+                ->when($currentSession, fn ($query) => $query->where('id', '!=', $currentSession->id))
+                ->where('campus_id', $validated['campus_id'])
+                ->whereRaw('LOWER(room_name) = ?', [Str::lower(trim($validated['room_name']))])
+                ->where('starts_at', '<', $endsAt)
+                ->where('ends_at', '>', $startsAt);
+
+            if ($this->hasRoomConflict($overlappingRoomSessions, $component)) {
+                throw ValidationException::withMessages([
+                    'room_name' => 'Ruangan tersebut sudah dipakai oleh sesi lain pada waktu yang sama.',
+                ]);
+            }
+        }
+    }
+
+    private function hasRoomConflict(Builder $overlappingSessions, AssessmentSubject $component): bool
     {
         // A trailing variant label identifies parallel versions of the same mapel.
         $pattern = '/^(.+) \(([^()]*[^()\s][^()]*)\)$/u';
         $normalizedName = fn (string $name): string => Str::lower(Str::squish($name));
 
-        if ($isMakeup || preg_match($pattern, $normalizedName($component->subject->name), $requestedVariant) !== 1) {
+        if (preg_match($pattern, $normalizedName($component->subject->name), $requestedVariant) !== 1) {
             return $overlappingSessions->exists();
         }
 
@@ -574,8 +602,7 @@ class SchedulingController extends Controller
             ->contains(function (ExamSession $session) use ($component, $pattern, $normalizedName, $requestedVariant): bool {
                 $other = $session->assessmentSubject;
 
-                return $session->kind !== SessionKind::Regular
-                    || $other->assessment_period_id !== $component->assessment_period_id
+                return $other->assessment_period_id !== $component->assessment_period_id
                     || $other->school_class_id === $component->school_class_id
                     || $other->schoolClass->grade_level !== $component->schoolClass->grade_level
                     || $other->subject_id === $component->subject_id
@@ -653,7 +680,7 @@ class SchedulingController extends Controller
         ]);
         $settings = $request->validateWithBag('periodMakeup', [
             'campus_id' => ['required', Rule::exists('campuses', 'id')->where('is_active', true)],
-            'makeup_mode' => ['required', Rule::in(['subject', 'required'])],
+            'makeup_mode' => ['required', Rule::enum(MakeupMode::class)],
             'makeup_subject_id' => [
                 'required_if:makeup_mode,subject', 'nullable', 'integer',
                 Rule::exists('assessment_subjects', 'subject_id')->where('assessment_period_id', $assessmentPeriod->id),
@@ -671,7 +698,7 @@ class SchedulingController extends Controller
             'makeup_ends_on.after_or_equal' => 'Tanggal terakhir susulan harus sama dengan atau setelah tanggal awal.',
             'makeup_end_time.after' => 'Jam selesai harian harus setelah jam mulai.',
         ]);
-        $settings['include_completed'] = $settings['makeup_mode'] === 'subject';
+        $settings['include_completed'] = $settings['makeup_mode'] === MakeupMode::Subject->value;
         $result = $scheduler->schedule($assessmentPeriod, $settings, $request->user());
         $message = $result['participants'] || $result['remaining']
             ? $result['participants'].' penugasan peserta dijadwalkan. '.$result['sessions'].' sesi susulan baru dibuat.'

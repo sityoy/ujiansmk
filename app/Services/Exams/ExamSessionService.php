@@ -35,7 +35,7 @@ class ExamSessionService
         $locked->fill($attributes);
 
         if ($hasAttempts && $locked->isDirty([
-            'assessment_subject_id', 'campus_id', 'kind', 'source_session_id',
+            'assessment_subject_id', 'campus_id', 'kind', 'makeup_mode', 'source_session_id',
             'room_name', 'starts_at', 'ends_at', 'duration_minutes',
         ])) {
             throw ValidationException::withMessages([

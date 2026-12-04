@@ -46,7 +46,7 @@
             <section class="rounded-2xl border border-white/10 p-4">
                 <div class="flex flex-wrap items-start justify-between gap-4">
                     <div>
-                        <p class="font-semibold text-white">{{ $session->kind->value === 'regular' ? 'Reguler' : 'Susulan' }} · {{ $session->formattedWindow() }}</p>
+                        <p class="font-semibold text-white">{{ $session->kind->value === 'regular' ? 'Reguler' : ($session->makeup_mode?->label() ?? 'Susulan') }} · {{ $session->formattedWindow() }}</p>
                         <p class="mt-1 text-xs text-slate-400">{{ $session->campus->name }} · {{ $session->duration_minutes }} menit · {{ $sessions->pluck('assessmentSubject.schoolClass.name')->join(', ') }}</p>
                     </div>
                     <form method="POST" action="{{ route('operations.sessions.status', $session) }}" class="flex flex-wrap gap-2"
@@ -77,15 +77,21 @@
                         </tbody>
                     </table>
                 </div>
+                @if ($sessions->contains('has_started_attempt', true))
+                    <p class="mt-4 text-xs text-slate-400">Pengaturan jadwal terkunci setelah peserta mulai ujian.</p>
+                @else
                 <details class="mt-4 rounded-xl border border-white/10 p-3">
-                    <summary class="cursor-pointer text-sm text-cyan-300">Edit tanggal dan waktu jadwal</summary>
-                    <p class="mt-2 text-xs text-slate-400">Perubahan berlaku untuk seluruh rombel dalam jadwal bersama ini. Tanggal, lokasi, dan durasi dikunci setelah peserta mulai ujian.</p>
+                    <summary class="cursor-pointer text-sm text-cyan-300">{{ $session->kind->value === 'makeup' ? 'Edit jadwal susulan semua rombel' : 'Edit jadwal semua rombel' }}</summary>
+                    @if ($session->kind->value === 'makeup')
+                        <p class="mt-2 text-xs text-slate-400">Ubah jenis susulan, waktu, lokasi, ruangan, atau status dalam satu kali simpan. Daftar peserta tetap mengikuti jadwal ini.</p>
+                    @endif
                     <form method="POST" action="{{ route('scheduling.sessions.update', $session) }}" class="mt-4 space-y-4">
                         @csrf @method('PATCH')
                         @include('scheduling.partials.session-fields')
                         <button class="rounded-lg bg-cyan-400 px-4 py-2.5 text-sm font-semibold text-slate-950">Simpan perubahan jadwal</button>
                     </form>
                 </details>
+                @endif
                 <div class="mt-4 flex flex-wrap justify-between gap-3">
                     @if ($session->kind->value === 'regular' && $session->status->value !== 'closed')
                         <p class="text-xs text-slate-400">Daftar peserta mengikuti status siswa di rombel secara otomatis.</p>

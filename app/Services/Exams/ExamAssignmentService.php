@@ -53,11 +53,6 @@ class ExamAssignmentService
                 ->findOrFail($assignment->id);
 
             $this->assertMatchingSubject($lockedAssignment->assessmentSubject, $makeupSession);
-            $this->assertNoStudentConflict(
-                $lockedAssignment->student,
-                $makeupSession,
-                $lockedAssignment->assessment_subject_id,
-            );
 
             if (! in_array($lockedAssignment->status, [AssignmentStatus::Scheduled, AssignmentStatus::Absent], true)
                 || $lockedAssignment->attempt()->exists()) {
@@ -97,6 +92,7 @@ class ExamAssignmentService
             ->where('assessment_subject_id', '!=', $exceptAssessmentSubjectId)
             ->whereIn('status', [AssignmentStatus::Scheduled, AssignmentStatus::Started])
             ->whereHas('examSession', fn ($query) => $query
+                ->where('kind', SessionKind::Regular)
                 ->where('starts_at', '<', $session->ends_at)
                 ->where('ends_at', '>', $session->starts_at))
             ->exists();

@@ -4,6 +4,7 @@ namespace App\Services\Exams;
 
 use App\Enums\AssignmentStatus;
 use App\Enums\AttemptStatus;
+use App\Enums\MakeupMode;
 use App\Enums\SessionKind;
 use App\Enums\SessionStatus;
 use App\Models\AssessmentPeriod;
@@ -31,6 +32,7 @@ class PeriodMakeupScheduler
             $now = CarbonImmutable::now();
             $subjectId = $settings['makeup_subject_id'] ?? null;
             $retake = $subjectId !== null && (bool) ($settings['include_completed'] ?? false);
+            $mode = $retake ? MakeupMode::Subject : MakeupMode::Required;
             $eligibleAssignments = fn (Builder $assignments) => $assignments->forActiveStudents()
                 ->where(fn (Builder $eligible) => $eligible->awaitingMakeup()
                     ->when($retake, fn (Builder $eligible) => $eligible->orWhere(fn (Builder $completed) => $completed
@@ -68,6 +70,7 @@ class PeriodMakeupScheduler
             $lastEnd = CarbonImmutable::parse($settings['makeup_ends_on'].' '.$settings['makeup_end_time']);
             $existing = ExamSession::query()->whereIn('source_session_id', $sources->map($regularId)->unique())
                 ->where('kind', SessionKind::Makeup)
+                ->where(fn (Builder $sessions) => $sessions->whereNull('makeup_mode')->orWhere('makeup_mode', $mode))
                 ->where('status', $settings['makeup_status'])
                 ->where('campus_id', $campus->id)
                 ->where('starts_at', '>=', $firstStart)
@@ -90,26 +93,21 @@ class PeriodMakeupScheduler
                         continue;
                     }
 
-                    $conflictingStudents = ExamAssignment::query()->whereIn('student_id', $roster->pluck('student_id'))
-                        ->where('assessment_subject_id', '!=', $source->assessment_subject_id)
-                        ->whereIn('status', [AssignmentStatus::Scheduled, AssignmentStatus::Started])
-                        ->whereHas('examSession', fn (Builder $session) => $session
-                            ->where('starts_at', '<', $target->ends_at)->where('ends_at', '>', $target->starts_at))
-                        ->pluck('student_id');
-                    $eligible = $roster->whereNotIn('student_id', $conflictingStudents);
-                    $moved += $this->place($source, $target, $eligible, $actor, $retake);
-                    $rosters->put($source->id, $roster->diff($eligible));
+                    if ($target->makeup_mode === null) {
+                        $target->update(['makeup_mode' => $mode]);
+                    }
+                    $moved += $this->place($source, $target, $roster, $actor, $retake);
+                    $rosters->put($source->id, collect());
                 }
             }
 
             $groups = $sources->filter(fn (ExamSession $source) => $rosters->get($source->id)?->isNotEmpty())
                 ->groupBy(fn (ExamSession $source) => ($source->schedule_group_id ?? 'session-'.$source->id).':'.$source->duration_minutes);
             foreach ($groups as $group) {
-                $classIds = $group->map(fn (ExamSession $source) => $components[$source->assessment_subject_id]->school_class_id);
                 $studentIds = $group->flatMap(fn (ExamSession $source) => $rosters[$source->id]->pluck('student_id'))->unique();
                 $minutes = (int) $group->first()->duration_minutes;
                 $availableFrom = max($now, $group->max('ends_at')->toImmutable())->ceilMinute();
-                $startsAt = $this->findStart($firstStart, $lastEnd, $availableFrom, $minutes, $classIds, $studentIds);
+                $startsAt = $this->findStart($firstStart, $lastEnd, $availableFrom, $minutes, $studentIds);
                 if ($startsAt === null) {
                     continue;
                 }
@@ -122,6 +120,7 @@ class PeriodMakeupScheduler
                         'source_session_id' => $regularId($source),
                         'schedule_group_id' => $groupId,
                         'kind' => SessionKind::Makeup,
+                        'makeup_mode' => $mode,
                         'status' => $settings['makeup_status'],
                         'starts_at' => $startsAt,
                         'ends_at' => $startsAt->addMinutes($minutes),
@@ -141,7 +140,6 @@ class PeriodMakeupScheduler
         CarbonImmutable $lastEnd,
         CarbonImmutable $availableFrom,
         int $minutes,
-        Collection $classIds,
         Collection $studentIds,
     ): ?CarbonImmutable {
         $opens = $firstStart->toTimeString();
@@ -155,15 +153,19 @@ class PeriodMakeupScheduler
         }
 
         $busy = ExamSession::query()->where('starts_at', '<', $lastEnd)->where('ends_at', '>', $earliest)
-            ->where(fn (Builder $sessions) => $sessions
-                ->whereHas('assessmentSubject', fn (Builder $subject) => $subject->whereIn('school_class_id', $classIds))
-                ->orWhereHas('assignments', fn (Builder $assignments) => $assignments
-                    ->whereIn('student_id', $studentIds)->whereIn('status', [AssignmentStatus::Scheduled, AssignmentStatus::Started])))
+            ->where('status', '!=', SessionStatus::Closed)
+            ->whereHas('assignments', fn (Builder $assignments) => $assignments
+                ->whereIn('student_id', $studentIds)->whereIn('status', [AssignmentStatus::Scheduled, AssignmentStatus::Started]))
             ->orderBy('id')->lockForUpdate()->get(['starts_at', 'ends_at'])->sortBy('starts_at');
 
+        // Prefer separate windows for the same student when the selected range has room.
+        $fallback = null;
         for ($day = $earliest->startOfDay(); $day->lte($lastEnd); $day = $day->addDay()) {
             $start = max($earliest, $day->setTimeFromTimeString($opens));
             $end = $day->setTimeFromTimeString($closes);
+            if ($fallback === null && $start->addMinutes($minutes)->lte($end)) {
+                $fallback = $start;
+            }
             foreach ($busy as $session) {
                 if ($session->ends_at->lte($start)) {
                     continue;
@@ -178,7 +180,7 @@ class PeriodMakeupScheduler
             }
         }
 
-        return null;
+        return $fallback;
     }
 
     private function place(ExamSession $source, ExamSession $target, Collection $roster, User $actor, bool $retake): int

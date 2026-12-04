@@ -2,6 +2,8 @@ document.querySelectorAll('[data-session-window]').forEach(windowFields => {
     const start = windowFields.querySelector('[name="starts_at"]');
     const end = windowFields.querySelector('[name="ends_at"]');
     const output = windowFields.querySelector('[data-session-duration]');
+    const kind = windowFields.querySelector('[name="kind"]');
+    const makeupField = windowFields.querySelector('[data-makeup-field]');
     const min = Number(windowFields.dataset.minDuration);
     const max = Number(windowFields.dataset.maxDuration);
 
@@ -20,6 +22,16 @@ document.querySelectorAll('[data-session-window]').forEach(windowFields => {
 
         end.setCustomValidity(message);
         output.textContent = message || (Number.isFinite(minutes) ? `${minutes} menit` : '—');
+    }
+
+    function updateMakeupField() {
+        makeupField.hidden = kind.value !== 'makeup';
+        makeupField.querySelector('select').disabled = makeupField.hidden;
+    }
+
+    if (kind && makeupField) {
+        kind.addEventListener('change', updateMakeupField);
+        updateMakeupField();
     }
 
     start.addEventListener('input', updateDuration);

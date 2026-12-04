@@ -8,6 +8,7 @@ use App\Enums\AttemptStatus;
 use App\Enums\ExamQuestionType;
 use App\Enums\PeriodStatus;
 use App\Enums\Semester;
+use App\Enums\MakeupMode;
 use App\Enums\SessionKind;
 use App\Enums\SessionStatus;
 use App\Enums\UserRole;
@@ -842,6 +843,61 @@ class GroupedSchedulingTest extends TestCase
         $this->patch(route('operations.sessions.status', $regular[0]), ['status' => 'active'])->assertForbidden();
     }
 
+    public function test_makeup_can_share_a_window_and_be_edited_for_all_classes_before_attempts_start(): void
+    {
+        [$components, $campus] = $this->makeComponents();
+        $data = $this->scheduleData($components[0], $campus);
+        $this->post(route('scheduling.sessions.store'), $data)->assertSessionHasNoErrors();
+        $source = $components[0]->examSessions()->sole();
+
+        $otherSubject = Subject::create(['code' => 'OVERLAP', 'name' => 'Informatika', 'is_active' => true]);
+        $otherComponent = $components[0]->replicate()->fill(['subject_id' => $otherSubject->id]);
+        $otherComponent->save();
+        $this->post(route('scheduling.sessions.store'), [
+            ...$this->scheduleData($otherComponent, $campus), 'scope' => 'class', 'room_name' => 'Ruang A',
+            'starts_at' => '2026-11-12 09:00:00',
+        ])->assertSessionHasNoErrors();
+        $otherSession = $otherComponent->examSessions()->sole();
+        $otherAssignment = $otherSession->assignments()->sole();
+
+        $makeup = [
+            ...$data, 'kind' => 'makeup', 'makeup_mode' => 'required', 'source_session_id' => $source->id,
+            'starts_at' => '2026-11-12 09:00:00', 'ends_at' => '2026-11-12 10:15:00',
+            'rooms' => [$components[0]->id => 'Ruang A', $components[1]->id => 'Ruang A'],
+        ];
+        $this->post(route('scheduling.sessions.store'), $makeup)->assertSessionHasNoErrors();
+        $target = $source->makeupSessions()->sole();
+        $assignment = $source->assignments()->sole();
+        $this->assertSame($assignment->student_id, $otherAssignment->student_id);
+        $this->post(route('scheduling.makeup.move'), [
+            'assignment_id' => $assignment->id, 'makeup_session_id' => $target->id,
+        ])->assertSessionHasNoErrors();
+
+        $update = [
+            ...$makeup, 'makeup_mode' => 'subject', 'status' => 'active',
+            'starts_at' => '2026-11-12 09:15:00', 'ends_at' => '2026-11-12 10:45:00',
+        ];
+        $route = route('scheduling.sessions.update', $target);
+        $this->patch($route, $update)->assertSessionHasNoErrors();
+        foreach ($target->scheduleGroup()->get() as $member) {
+            $this->assertSame(MakeupMode::Subject, $member->makeup_mode);
+            $this->assertSame(SessionStatus::Active, $member->status);
+            $this->assertSame('2026-11-12 09:15:00', $member->starts_at->toDateTimeString());
+            $this->assertSame(90, (int) $member->duration_minutes);
+        }
+        $this->assertSame($target->id, $assignment->fresh()->exam_session_id);
+        $this->assertSame($otherSession->id, $otherAssignment->fresh()->exam_session_id);
+        $this->assertSame('2026-11-12 09:00:00', $otherSession->fresh()->starts_at->toDateTimeString());
+
+        $this->travelTo($target->fresh()->starts_at);
+        $attempt = $assignment->attempt()->create([
+            'status' => AttemptStatus::InProgress, 'started_at' => now(), 'device_session_hash' => str_repeat('a', 64),
+        ]);
+        $this->patch($route, [...$update, 'makeup_mode' => 'required'])->assertSessionHasErrors('session');
+        $this->assertSame(MakeupMode::Subject, $target->fresh()->makeup_mode);
+        $this->assertSame(AttemptStatus::InProgress, $attempt->fresh()->status);
+    }
+
     public function test_matching_legacy_schedules_are_grouped_without_changing_session_or_roster_ids(): void
     {
         [$components, $campus] = $this->makeComponents();
@@ -960,10 +1016,18 @@ class GroupedSchedulingTest extends TestCase
         $this->assertSame('2026-11-13 09:00:00', $assignment->fresh()->examSession->starts_at->toDateTimeString());
         $this->assertSame(2, ExamSession::query()->where('kind', SessionKind::Makeup)->count());
 
+        $otherSubject = Subject::create(['code' => 'MK-BUSY', 'name' => 'Informatika', 'is_active' => true]);
+        $otherComponent = $components[0]->replicate()->fill(['subject_id' => $otherSubject->id]);
+        $otherComponent->save();
+        $this->post(route('scheduling.sessions.store'), [
+            ...$this->scheduleData($otherComponent, $campus), 'scope' => 'class',
+            'starts_at' => '2026-11-14 08:00:00',
+        ])->assertSessionHasNoErrors();
+
         $this->travelTo(now()->setDate(2026, 11, 13)->setTime(11, 0));
         $this->post($makeupRoute, [
             ...$input, 'makeup_mode' => 'required',
-            'makeup_starts_on' => '2026-11-14', 'makeup_ends_on' => '2026-11-14', 'makeup_end_time' => '11:00',
+            'makeup_starts_on' => '2026-11-14', 'makeup_ends_on' => '2026-11-14', 'makeup_end_time' => '09:15',
         ])->assertSessionHasNoErrors()
             ->assertSessionHas('period_makeup_result.message', '1 penugasan peserta dijadwalkan. 1 sesi susulan baru dibuat.');
         $this->assertSame('2026-11-14 08:00:00', $assignment->fresh()->examSession->starts_at->toDateTimeString());

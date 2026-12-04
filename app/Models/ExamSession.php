@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\MakeupMode;
 use App\Enums\SessionKind;
 use App\Enums\SessionStatus;
 use App\Support\ExamSchedule;
@@ -13,7 +14,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 #[Fillable([
-    'assessment_subject_id', 'campus_id', 'source_session_id', 'room_name', 'kind', 'status',
+    'assessment_subject_id', 'campus_id', 'source_session_id', 'room_name', 'kind', 'makeup_mode', 'status',
     'starts_at', 'ends_at', 'duration_minutes', 'access_token_hash', 'schedule_group_id',
 ])]
 #[Hidden(['access_token_hash'])]
@@ -37,6 +38,7 @@ class ExamSession extends Model
     {
         return [
             'kind' => SessionKind::class,
+            'makeup_mode' => MakeupMode::class,
             'status' => SessionStatus::class,
             'starts_at' => 'datetime',
             'ends_at' => 'datetime',

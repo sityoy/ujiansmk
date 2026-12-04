@@ -1,10 +1,11 @@
 @php
-    $makeupModes = ['subject' => 'Susulan Khusus', 'required' => 'Wajib Susulan'];
     $makeupSubjects = $period->assessmentSubjects->pluck('subject')->filter()->unique('id')->sortBy('name');
     $makeupInput = 'mt-2 w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2.5 text-sm';
 @endphp
-@foreach ($makeupModes as $mode => $label)
+@foreach (\App\Enums\MakeupMode::cases() as $makeupMode)
 @php
+    $mode = $makeupMode->value;
+    $label = $makeupMode->label();
     $isSubject = $mode === 'subject';
     $editingMakeup = (int) old('_makeup_period') === $period->id && old('makeup_mode', 'required') === $mode;
     $makeupResult = session('period_makeup_result.period_id') === $period->id

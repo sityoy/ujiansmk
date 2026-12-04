@@ -26,6 +26,16 @@
             <option value="makeup" @selected($session?->kind->value === 'makeup')>Susulan</option>
         </select>
     </label>
+    <label class="text-xs text-slate-400" data-makeup-field @if ($session?->kind->value !== 'makeup') hidden @endif>Jenis susulan
+        <select name="makeup_mode" class="mt-2 w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2.5 text-sm">
+            @if ($session?->makeup_mode === null)
+                <option value="">Pilih jenis susulan</option>
+            @endif
+            @foreach (\App\Enums\MakeupMode::cases() as $mode)
+                <option value="{{ $mode->value }}" @selected($session?->makeup_mode === $mode)>{{ $mode->label() }}</option>
+            @endforeach
+        </select>
+    </label>
     <label class="text-xs text-slate-400">Tanggal dan jam mulai
         <input type="datetime-local" name="starts_at" step="{{ $timeStep }}" value="{{ $formatDateInput($session?->starts_at) }}" required class="mt-2 w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2.5 text-sm">
     </label>
