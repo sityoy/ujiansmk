@@ -44,7 +44,7 @@ class ScheduleRecapController extends Controller
     public function __invoke(Request $request): Response
     {
         $filters = $request->validate([
-            ...Arr::only(ExamSessionFilters::rules(), ['academic_year_id', 'session_subject_id', 'session_id', 'month', 'year']),
+            ...Arr::only(ExamSessionFilters::rules(), ['academic_year_id', 'session_subject_id', 'session_id', 'month', 'year', 'schedule_section']),
             'session_period_id' => ['nullable', 'integer', 'min:1'],
             'session_class_id' => ['nullable', 'integer', 'min:1'],
             'session_grade_level' => ['nullable', 'integer', 'min:1'],
@@ -63,11 +63,12 @@ class ScheduleRecapController extends Controller
         $weekdayLabel = $weekday === null ? null : self::WEEKDAYS[$weekday];
         $date = $filters['session_date'] ?? null;
         $search = trim($filters['session_search'] ?? '');
+        $section = $filters['schedule_section'] ?? null;
         $kind = $filters['session_kind'] ?? null;
         $status = $filters['session_status'] ?? null;
 
         $sessions = ExamSessionFilters::sessions(
-            ExamSession::query(), Arr::only($filters, ['academic_year_id', 'session_subject_id', 'session_id'])
+            ExamSession::query(), Arr::only($filters, ['academic_year_id', 'session_subject_id', 'session_id', 'schedule_section', 'session_kind'])
                 + ($date === null ? Arr::only($filters, ['month', 'year']) : []),
         )
             ->whereHas('assessmentSubject', function (Builder $query) use ($periodId, $classId, $gradeLevel, $search): void {
@@ -82,7 +83,6 @@ class ScheduleRecapController extends Controller
                             ->orWhere('code', 'like', '%'.$search.'%')));
                 }
             })
-            ->when($kind, fn (Builder $query) => $query->where('kind', $kind))
             ->when($status, fn (Builder $query) => $status === 'ready'
                 ? $query->whereIn('status', [SessionStatus::Published, SessionStatus::Active])
                 : $query->where('status', $status))
@@ -118,7 +118,7 @@ class ScheduleRecapController extends Controller
             $dateLabel ?? ($weekdayLabel ? 'Hari '.$weekdayLabel : null),
             isset($filters['month']) ? Carbon::create(2026, (int) $filters['month'], 1)->locale('id')->translatedFormat('F') : null,
             $filters['year'] ?? null,
-            $kind ? self::KINDS[$kind] : null,
+            $section ? ExamSessionFilters::SECTIONS[$section] : ($kind ? self::KINDS[$kind] : null),
             $status ? $statuses[$status] : null,
             $search !== '' ? 'Pencarian “'.$search.'”' : null,
         ])->filter()->implode(' · ');
@@ -159,13 +159,13 @@ class ScheduleRecapController extends Controller
             'statuses' => $statuses,
             'filters' => $filters,
             'filterLabel' => $filterLabel,
-            'backUrl' => route('scheduling.index', Arr::only($filters, ['session_period_id', 'session_class_id', 'session_search', 'session_kind', 'academic_year_id', 'session_subject_id', 'session_id', 'month', 'year'])
+            'backUrl' => route('scheduling.index', Arr::only($filters, ['session_period_id', 'session_class_id', 'session_search', 'session_kind', 'academic_year_id', 'session_subject_id', 'session_id', 'month', 'year', 'schedule_section'])
                 + array_filter(['date' => $date, 'weekday' => $weekday, 'status' => $status === 'ready' ? null : $status])).'#sesi-ujian',
             'groups' => $groups,
             'scope' => ($period ? $this->periodLabel($period) : 'Semua periode').' · '.($gradeLevel === null ? 'Semua kelas' : $this->gradeLabel($gradeLevel)),
             'hasDraft' => $hasDraft,
             'sessionCount' => $rows->count(),
-            'makeupCount' => $rows->where('kind', self::KINDS[SessionKind::Makeup->value])->count(),
+            'makeupCount' => $rows->where('makeup', true)->count(),
             'shareText' => implode("\n", $shareLines),
             'generatedAt' => now()->timezone(self::TIMEZONE)->format('d/m/Y H:i').' WIB',
         ])->header('Cache-Control', 'private, no-store')->header('X-Robots-Tag', 'noindex, nofollow');
@@ -195,6 +195,7 @@ class ScheduleRecapController extends Controller
             $session->ends_at->getTimestamp(),
             $session->duration_minutes,
             $session->kind->value,
+            $session->makeup_mode?->value,
             $session->status->value,
         ]);
     }
@@ -211,7 +212,8 @@ class ScheduleRecapController extends Controller
             'time' => $start->format('H:i').' – '.$end->format($endFormat),
             'subject' => $session->assessmentSubject->subject->name,
             'grade' => $this->gradeLabel($session->assessmentSubject->schoolClass->grade_level),
-            'kind' => self::KINDS[$session->kind->value],
+            'kind' => $session->makeup_mode?->label() ?? self::KINDS[$session->kind->value],
+            'makeup' => $session->kind === SessionKind::Makeup,
             'status' => self::STATUSES[$session->status->value],
             'draft' => $session->status === SessionStatus::Draft,
             'locations' => $sessions->pluck('campus.name')->unique()->sort(SORT_NATURAL | SORT_FLAG_CASE)->values(),

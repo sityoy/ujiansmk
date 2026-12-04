@@ -17,6 +17,13 @@ use Illuminate\Validation\Rule;
 
 final class ExamSessionFilters
 {
+    public const SECTIONS = [
+        'regular' => 'Reguler',
+        'subject' => 'Susulan Khusus',
+        'required' => 'Wajib Susulan',
+        'unclassified' => 'Susulan belum ditentukan',
+    ];
+
     public const WEEKDAYS = [1 => 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'];
 
     public static function rules(): array
@@ -28,6 +35,7 @@ final class ExamSessionFilters
             'session_subject_id' => 'nullable|integer|min:1',
             'session_id' => 'nullable|integer|min:1',
             'session_kind' => ['nullable', Rule::enum(SessionKind::class)],
+            'schedule_section' => ['nullable', Rule::in(array_keys(self::SECTIONS))],
             'session_search' => 'nullable|string|max:255',
             'date' => 'nullable|date_format:Y-m-d',
             'month' => 'nullable|integer|between:1,12',
@@ -52,11 +60,16 @@ final class ExamSessionFilters
 
     public static function sessions(Builder $query, array $filters): Builder
     {
+        $section = $filters['schedule_section'] ?? null;
         $subjectFilters = Arr::only($filters, ['academic_year_id', 'session_period_id', 'session_class_id', 'session_subject_id', 'session_search']);
         $query->when(array_filter($subjectFilters), fn (Builder $q) => $q
             ->whereHas('assessmentSubject', fn (Builder $subject) => self::subjects($subject, $subjectFilters)))
             ->when($filters['session_id'] ?? null, fn (Builder $q, $id) => $q->whereKey($id))
-            ->when($filters['session_kind'] ?? null, fn (Builder $q, $kind) => $q->where('exam_sessions.kind', $kind))
+            ->when($section, fn (Builder $q) => $q
+                ->where('exam_sessions.kind', $section === 'regular' ? SessionKind::Regular : SessionKind::Makeup)
+                ->when(in_array($section, ['subject', 'required'], true), fn (Builder $q) => $q->where('exam_sessions.makeup_mode', $section))
+                ->when($section === 'unclassified', fn (Builder $q) => $q->whereNull('exam_sessions.makeup_mode')),
+                fn (Builder $q) => $q->when($filters['session_kind'] ?? null, fn (Builder $q, $kind) => $q->where('exam_sessions.kind', $kind)))
             ->when($filters['status'] ?? null, fn (Builder $q, $status) => $q->where('exam_sessions.status', $status));
 
         if (isset($filters['date'])) {

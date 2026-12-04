@@ -26,7 +26,9 @@ document.querySelectorAll('[data-session-window]').forEach(windowFields => {
 
     function updateMakeupField() {
         makeupField.hidden = kind.value !== 'makeup';
-        makeupField.querySelector('select').disabled = makeupField.hidden;
+        const mode = makeupField.querySelector('select');
+        mode.disabled = makeupField.hidden;
+        mode.required = !makeupField.hidden;
     }
 
     if (kind && makeupField) {

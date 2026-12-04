@@ -164,13 +164,24 @@
                 <h2 class="mt-2 text-xl font-semibold text-white">Jadwal reguler dan susulan</h2>
                 <p class="mt-1 text-xs text-slate-500">Jadwal dikelompokkan per mapel dan tingkat, jumlah kelompok per halaman dapat dipilih. Buka pengaturan untuk mengatur seluruh rombel sekaligus.</p>
             </div>
-            <a href="{{ route('scheduling.recap', \Illuminate\Support\Arr::only($sessionFilters, ['session_period_id', 'session_class_id', 'session_search', 'academic_year_id', 'session_subject_id', 'session_id', 'month', 'year']) + array_filter(['session_date' => $sessionFilters['date'] ?? null, 'session_weekday' => $sessionFilters['weekday'] ?? null, 'session_kind' => $sessionFilters['session_kind'] ?? null, 'session_status' => $sessionFilters['status'] ?? null])) }}"
+            <a href="{{ route('scheduling.recap', \Illuminate\Support\Arr::only($sessionFilters, ['session_period_id', 'session_class_id', 'session_search', 'academic_year_id', 'session_subject_id', 'session_id', 'month', 'year', 'schedule_section']) + array_filter(['session_date' => $sessionFilters['date'] ?? null, 'session_weekday' => $sessionFilters['weekday'] ?? null, 'session_kind' => $sessionFilters['session_kind'] ?? null, 'session_status' => $sessionFilters['status'] ?? null])) }}"
                 class="inline-flex rounded-xl border border-cyan-400/35 bg-cyan-400/10 px-4 py-2.5 text-sm font-semibold text-cyan-200">
                 Rekap Jadwal Ujian
             </a>
         </div>
 
+        <nav class="mb-4 flex flex-wrap gap-2" aria-label="Jenis jadwal">
+            @foreach (['' => 'Semua jadwal'] + \App\Support\ExamSessionFilters::SECTIONS as $section => $label)
+                <a href="{{ route('scheduling.index', array_replace(request()->except(['schedule_section', 'session_page', 'session_kind', 'session_id']), ['schedule_section' => $section ?: null])) }}#sesi-ujian"
+                    @if (($sessionFilters['schedule_section'] ?? '') === $section) aria-current="page" @endif
+                    class="rounded-xl border border-cyan-400/30 px-3 py-2 text-sm text-cyan-200 aria-[current=page]:bg-cyan-400 aria-[current=page]:text-slate-950">{{ $label }}</a>
+            @endforeach
+        </nav>
+
         <form method="GET" action="{{ route('scheduling.index') }}#sesi-ujian" class="mb-5 rounded-2xl border border-white/10 bg-white/[0.025] p-4">
+            @if (!empty($sessionFilters['schedule_section']))
+                <input type="hidden" name="schedule_section" value="{{ $sessionFilters['schedule_section'] }}">
+            @endif
             <x-exam-session-filters :options="$sessionFilterOptions" :filters="$sessionFilters" :statuses="$statusLabels" />
             <div class="mt-3 flex flex-wrap gap-2">
                 <button class="rounded-xl bg-cyan-400 px-4 py-2.5 text-sm font-semibold text-slate-950">Tampilkan</button>
@@ -214,5 +225,5 @@
             <button class="rounded-xl bg-amber-400 px-5 py-3 text-sm font-semibold text-slate-950">Pindahkan ke susulan</button>
         </form>
     </section>
-    <script src="{{ asset('js/exam-scheduling.js') }}?v=2" defer></script>
+    <script src="{{ asset('js/exam-scheduling.js') }}?v=3" defer></script>
 @endsection

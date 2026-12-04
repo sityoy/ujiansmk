@@ -3,6 +3,7 @@
 namespace App\Services\Exams;
 
 use App\Enums\AssignmentStatus;
+use App\Enums\MakeupMode;
 use App\Enums\SessionKind;
 use App\Enums\SessionStatus;
 use App\Models\AssessmentSubject;
@@ -58,6 +59,12 @@ class ExamAssignmentService
                 || $lockedAssignment->attempt()->exists()) {
                 throw ValidationException::withMessages([
                     'assignment' => 'Hanya peserta belum mulai atau tidak hadir yang dapat dipindahkan ke susulan; peserta dibatalkan atau memiliki percobaan tidak dapat dipindahkan.',
+                ]);
+            }
+
+            if ($makeupSession->makeup_mode === MakeupMode::Required && $lockedAssignment->attemptResets()->exists()) {
+                throw ValidationException::withMessages([
+                    'assignment' => 'Wajib Susulan hanya untuk peserta yang belum pernah mulai. Gunakan Susulan Khusus untuk peserta dengan riwayat percobaan.',
                 ]);
             }
 

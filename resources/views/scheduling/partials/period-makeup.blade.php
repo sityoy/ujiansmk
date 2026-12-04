@@ -18,11 +18,11 @@
     @if ($isSubject)
         <p class="mt-2 text-xs text-slate-400">Jadwalkan ulang satu mapel untuk seluruh rombel, termasuk peserta yang sudah selesai. Saat jadwal disimpan, jawaban dan nilai lama masuk riwayat. Peserta mengerjakan ujian dari awal dan nilai terbaru masuk ke rekap aktif.</p>
     @else
-        <p class="mt-2 text-xs text-slate-400">Jadwalkan susulan semua mapel bagi peserta aktif yang belum mulai atau tidak hadir pada sesi yang sudah berakhir.</p>
+        <p class="mt-2 text-xs text-slate-400">Jadwalkan susulan semua mapel bagi peserta aktif yang belum pernah mulai mengerjakan, termasuk yang tidak hadir pada sesi yang sudah berakhir.</p>
     @endif
     @if ($makeupResult)
         <p class="mt-3 text-sm text-cyan-200" role="status">{{ $makeupResult }}</p>
-        <a href="{{ route('scheduling.index', ['session_period_id' => $period->id, 'session_kind' => 'makeup', 'session_subject_id' => $makeupSubjectId]) }}#sesi-ujian"
+        <a href="{{ route('scheduling.index', ['session_period_id' => $period->id, 'schedule_section' => $mode, 'session_subject_id' => $makeupSubjectId]) }}#sesi-ujian"
             class="mt-2 inline-block text-xs font-semibold text-cyan-300 underline">Lihat jadwal susulan periode ini</a>
     @endif
     @if ($editingMakeup && $errors->periodMakeup->any())

@@ -34,11 +34,12 @@ class PeriodMakeupScheduler
             $retake = $subjectId !== null && (bool) ($settings['include_completed'] ?? false);
             $mode = $retake ? MakeupMode::Subject : MakeupMode::Required;
             $eligibleAssignments = fn (Builder $assignments) => $assignments->forActiveStudents()
-                ->where(fn (Builder $eligible) => $eligible->awaitingMakeup()
-                    ->when($retake, fn (Builder $eligible) => $eligible->orWhere(fn (Builder $completed) => $completed
+                ->where(fn (Builder $eligible) => $retake
+                    ? $eligible->awaitingMakeup()->orWhere(fn (Builder $completed) => $completed
                         ->where('status', '!=', AssignmentStatus::Cancelled)
                         ->whereHas('attempt', fn (Builder $attempt) => $attempt
-                            ->whereIn('status', [AttemptStatus::Submitted, AttemptStatus::Terminated])))));
+                            ->whereIn('status', [AttemptStatus::Submitted, AttemptStatus::Terminated])))
+                    : $eligible->awaitingRequiredMakeup());
             $eligibleSources = fn (Builder $sessions) => $sessions
                 ->where(fn (Builder $kinds) => $kinds->where('kind', SessionKind::Regular)
                     ->orWhere(fn (Builder $makeup) => $makeup
@@ -194,7 +195,7 @@ class PeriodMakeupScheduler
         return ExamAssignment::query()->whereKey($roster->pluck('id'))
             ->where('exam_session_id', $source->id)
             ->where('assessment_subject_id', $target->assessment_subject_id)
-            ->awaitingMakeup()->update([
+            ->when($retake, fn (Builder $roster) => $roster->awaitingMakeup(), fn (Builder $roster) => $roster->awaitingRequiredMakeup())->update([
                 'exam_session_id' => $target->id,
                 'status' => AssignmentStatus::Scheduled,
                 'assigned_at' => now(),

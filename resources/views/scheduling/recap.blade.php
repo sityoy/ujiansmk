@@ -95,10 +95,10 @@
                 <input name="session_search" value="{{ $filters['session_search'] ?? '' }}" maxlength="255">
             </label>
             <label>Jenis sesi
-                <select name="session_kind">
+                <select name="schedule_section">
                     <option value="">Semua jenis</option>
-                    @foreach ($kinds as $value => $label)
-                        <option value="{{ $value }}" @selected(($filters['session_kind'] ?? null) === $value)>{{ $label }}</option>
+                    @foreach (\App\Support\ExamSessionFilters::SECTIONS as $value => $label)
+                        <option value="{{ $value }}" @selected(($filters['schedule_section'] ?? $filters['session_kind'] ?? null) === $value)>{{ $label }}</option>
                     @endforeach
                 </select>
             </label>

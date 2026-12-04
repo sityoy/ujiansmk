@@ -53,6 +53,11 @@ class ExamAssignment extends Model
             ->whereDoesntHave('attempt');
     }
 
+    public function scopeAwaitingRequiredMakeup(Builder $query): Builder
+    {
+        return $query->awaitingMakeup()->whereDoesntHave('attemptResets');
+    }
+
     public function scopeVisibleInRoster(Builder $query): Builder
     {
         return $query->where(fn (Builder $roster) => $roster->forActiveStudents()

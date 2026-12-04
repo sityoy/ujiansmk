@@ -48,6 +48,7 @@
             </select>
         </label>
         <label>Tahun kalender<input type="number" min="2000" max="2200" placeholder="Semua tahun" name="year" value="{{ $filters['year'] ?? '' }}" class="{{ $control }}"></label>
+        @if(empty($filters['schedule_section']))
         <label>Jenis sesi
             <select name="session_kind" class="{{ $control }}">
                 <option value="">Semua jenis sesi</option>
@@ -55,6 +56,7 @@
                 <option value="makeup" @selected(($filters['session_kind'] ?? '') === 'makeup')>Susulan</option>
             </select>
         </label>
+        @endif
         <label>Status sesi
             <select name="status" class="{{ $control }}">
                 <option value="">Semua status</option>

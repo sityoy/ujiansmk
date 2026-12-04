@@ -898,6 +898,57 @@ class GroupedSchedulingTest extends TestCase
         $this->assertSame(AttemptStatus::InProgress, $attempt->fresh()->status);
     }
 
+    public function test_required_makeup_excludes_archived_attempts_in_bulk_moves_and_schedule_edits(): void
+    {
+        [$components, $campus] = $this->makeComponents();
+        $data = $this->scheduleData($components[0], $campus);
+        $this->post(route('scheduling.sessions.store'), $data)->assertSessionHasNoErrors();
+        $source = $components[0]->examSessions()->sole();
+        $assignment = $source->assignments()->sole();
+        $assignment->attemptResets()->create([
+            'original_attempt_id' => 999,
+            'performed_by_user_id' => auth()->id(),
+            'reason' => 'Percobaan sebelumnya',
+            'snapshot' => ['started_at' => '2026-11-11 08:05:00'],
+        ]);
+        $this->travelTo(now()->setTime(10, 0));
+
+        $this->post(route('scheduling.periods.makeup', $components[0]->assessmentPeriod), [
+            'makeup_mode' => 'required',
+            'campus_id' => $campus->id, 'makeup_starts_on' => '2026-11-12', 'makeup_ends_on' => '2026-11-12',
+            'makeup_start_time' => '08:00', 'makeup_end_time' => '09:15', 'makeup_status' => 'published',
+        ])->assertSessionHasNoErrors();
+        $this->assertSame($source->id, $assignment->fresh()->exam_session_id);
+        $this->assertSame(2, ExamSession::query()->where('makeup_mode', MakeupMode::Required)->count());
+
+        $makeup = [
+            ...$data, 'scope' => 'class', 'kind' => 'makeup', 'source_session_id' => $source->id,
+            'starts_at' => '2026-11-12 14:00:00',
+        ];
+        foreach (['required', 'subject'] as $mode) {
+            $this->post(route('scheduling.sessions.store'), [...$makeup, 'makeup_mode' => $mode])->assertSessionHasNoErrors();
+        }
+        $required = $source->makeupSessions()->where('makeup_mode', MakeupMode::Required)->sole();
+        $special = $source->makeupSessions()->where('makeup_mode', MakeupMode::Subject)->sole();
+        $this->post(route('scheduling.makeup.move'), [
+            'assignment_id' => $assignment->id, 'makeup_session_id' => $required->id,
+        ])->assertSessionHasErrors('assignment');
+        $this->post(route('scheduling.makeup.move'), [
+            'assignment_id' => $assignment->id, 'makeup_session_id' => $special->id,
+        ])->assertSessionHasNoErrors();
+        $this->patch(route('scheduling.sessions.update', $special), [...$makeup, 'makeup_mode' => 'required'])
+            ->assertSessionHasErrors('makeup_mode');
+        $this->assertSame($special->id, $assignment->fresh()->exam_session_id);
+
+        $requiredEdit = route('scheduling.sessions.update', $required);
+        $specialEdit = route('scheduling.sessions.update', $special);
+        $this->get(route('scheduling.index', ['schedule_section' => 'subject']))->assertOk()
+            ->assertSee($specialEdit)->assertDontSee('action="'.$requiredEdit.'"', false);
+        $this->get(route('scheduling.index', ['schedule_section' => 'required']))->assertOk()
+            ->assertSee($requiredEdit)->assertDontSee('action="'.$specialEdit.'"', false);
+        $this->get(route('scheduling.recap', ['schedule_section' => 'subject']))->assertOk()->assertViewHas('makeupCount', 1);
+    }
+
     public function test_matching_legacy_schedules_are_grouped_without_changing_session_or_roster_ids(): void
     {
         [$components, $campus] = $this->makeComponents();

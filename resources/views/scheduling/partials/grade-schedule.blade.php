@@ -3,11 +3,12 @@
     $allSessions = $members->flatMap(fn ($member) => $member->examSessions)->sortBy('starts_at');
     $schedules = $allSessions->groupBy(fn ($session) => $session->schedule_group_id ?? 'class-'.$session->id);
     $sourceSchedules = $schedules->filter(fn ($sessions) => $sessions->first()->kind->value === 'regular');
+    $editingSessionId = (int) old('editing_session', request('session_id'));
     if ($matchingSessions !== null) {
         $schedules = $schedules->filter(fn ($sessions) => $sessions->contains(fn ($session) => $matchingSessions->has($session->id)));
     }
 @endphp
-<details class="rounded-3xl border border-white/10 bg-white/[0.035]">
+<details class="rounded-3xl border border-white/10 bg-white/[0.035]" @if($allSessions->contains('id', $editingSessionId)) open @endif>
     <summary class="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3 p-5">
         <div>
             <p class="font-semibold text-white">{{ $group->subject->name }} · Kelas {{ $group->grade_level }}</p>
@@ -34,7 +35,15 @@
             </form>
         </details>
 
-        @forelse ($schedules as $sessions)
+        @php
+            $sections = $schedules->groupBy(fn ($sessions) => $sessions->first()->kind->value === 'regular' ? 'regular' : ($sessions->first()->makeup_mode?->value ?? 'unclassified'));
+            $sectionLabels = \App\Support\ExamSessionFilters::SECTIONS;
+        @endphp
+        @foreach ($sectionLabels as $key => $label)
+            @if ($sections->has($key))
+                <h3 class="border-b border-white/10 pb-2 text-sm font-semibold text-cyan-200">{{ $label }}</h3>
+            @endif
+            @foreach ($sections->get($key, []) as $sessions)
             @php
                 $session = $sessions->first();
                 $unresetCount = $sessions->sum('deletion_blocker_count');
@@ -80,7 +89,7 @@
                 @if ($sessions->contains('has_started_attempt', true))
                     <p class="mt-4 text-xs text-slate-400">Pengaturan jadwal terkunci setelah peserta mulai ujian.</p>
                 @else
-                <details class="mt-4 rounded-xl border border-white/10 p-3">
+                <details class="mt-4 rounded-xl border border-white/10 p-3" @if($editingSessionId === $session->id) open @endif>
                     <summary class="cursor-pointer text-sm text-cyan-300">{{ $session->kind->value === 'makeup' ? 'Edit jadwal susulan semua rombel' : 'Edit jadwal semua rombel' }}</summary>
                     @if ($session->kind->value === 'makeup')
                         <p class="mt-2 text-xs text-slate-400">Ubah jenis susulan, waktu, lokasi, ruangan, atau status dalam satu kali simpan. Daftar peserta tetap mengikuti jadwal ini.</p>
@@ -112,9 +121,11 @@
                     <p class="mt-3 text-xs text-amber-200">Pindahkan peserta ke sesi susulan lain sebelum menghapus jadwal ini.</p>
                 @endif
             </section>
-        @empty
-            <p class="text-sm text-slate-400">Belum ada jadwal. Tambahkan satu jadwal untuk seluruh rombel di atas.</p>
-        @endforelse
+            @endforeach
+        @endforeach
+        @if ($schedules->isEmpty())
+            <p class="text-sm text-slate-400">Belum ada jadwal pada bagian ini.</p>
+        @endif
 
         <details class="rounded-2xl border border-violet-400/20 p-4">
             <summary class="cursor-pointer text-sm font-semibold text-violet-300">Bank soal dan guru per rombel</summary>

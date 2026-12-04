@@ -3,8 +3,10 @@
     $sourceOptions = $sourceSchedules->map(fn ($sources) => $session && ! $session->schedule_group_id
         ? $sources->firstWhere('assessment_subject_id', $session->assessment_subject_id)
         : $sources->first())->filter()->where('id', '!=', $session?->id);
-    $sourceId = $session?->source_session_id;
-    $selectedSource = $allSessions->firstWhere('id', $sourceId);
+    $editingThisSession = $session?->kind->value === 'makeup' && (int) old('editing_session') === $session->id;
+    $field = fn ($key, $default) => $editingThisSession ? old($key, $default) : $default;
+    $sourceId = $field('source_session_id', $session?->source_session_id);
+    $selectedSource = $allSessions->firstWhere('id', (int) $sourceId);
     $selectedSourceGroup = $selectedSource?->schedule_group_id;
     $formatDateInput = fn ($date) => $date?->format($date?->second ? 'Y-m-d\TH:i:s' : 'Y-m-d\TH:i');
     $timeStep = ($session?->starts_at->second || $session?->ends_at->second) ? 1 : 60;
@@ -16,31 +18,35 @@
         <select name="campus_id" required class="mt-2 w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2.5 text-sm">
             <option value="">Pilih lokasi</option>
             @foreach ($campuses->where('is_active', true) as $campus)
-                <option value="{{ $campus->id }}" @selected($session?->campus_id === $campus->id)>{{ $campus->name }}</option>
+                <option value="{{ $campus->id }}" @selected((int) $field('campus_id', $session?->campus_id) === $campus->id)>{{ $campus->name }}</option>
             @endforeach
         </select>
     </label>
+    @if($session?->kind->value === 'makeup')
+        <input type="hidden" name="kind" value="makeup">
+    @else
     <label class="text-xs text-slate-400">Jenis sesi
         <select name="kind" required class="mt-2 w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2.5 text-sm">
             <option value="regular" @selected($session?->kind->value === 'regular')>Reguler</option>
             <option value="makeup" @selected($session?->kind->value === 'makeup')>Susulan</option>
         </select>
     </label>
+    @endif
     <label class="text-xs text-slate-400" data-makeup-field @if ($session?->kind->value !== 'makeup') hidden @endif>Jenis susulan
-        <select name="makeup_mode" class="mt-2 w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2.5 text-sm">
+        <select name="makeup_mode" @required($session?->kind->value === 'makeup') class="mt-2 w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2.5 text-sm">
             @if ($session?->makeup_mode === null)
                 <option value="">Pilih jenis susulan</option>
             @endif
             @foreach (\App\Enums\MakeupMode::cases() as $mode)
-                <option value="{{ $mode->value }}" @selected($session?->makeup_mode === $mode)>{{ $mode->label() }}</option>
+                <option value="{{ $mode->value }}" @selected($field('makeup_mode', $session?->makeup_mode?->value) === $mode->value)>{{ $mode->label() }}</option>
             @endforeach
         </select>
     </label>
     <label class="text-xs text-slate-400">Tanggal dan jam mulai
-        <input type="datetime-local" name="starts_at" step="{{ $timeStep }}" value="{{ $formatDateInput($session?->starts_at) }}" required class="mt-2 w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2.5 text-sm">
+        <input type="datetime-local" name="starts_at" step="{{ $timeStep }}" value="{{ $field('starts_at', $formatDateInput($session?->starts_at)) }}" required class="mt-2 w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2.5 text-sm">
     </label>
     <label class="text-xs text-slate-400">Tanggal dan jam selesai
-        <input type="datetime-local" name="ends_at" step="{{ $timeStep }}" value="{{ $formatDateInput($session?->ends_at) }}" required class="mt-2 w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2.5 text-sm">
+        <input type="datetime-local" name="ends_at" step="{{ $timeStep }}" value="{{ $field('ends_at', $formatDateInput($session?->ends_at)) }}" required class="mt-2 w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2.5 text-sm">
     </label>
     <div class="md:col-span-2 rounded-xl border border-white/10 px-3 py-2 text-xs text-slate-400">
         Durasi <output data-session-duration aria-live="polite" class="ml-1 font-semibold text-cyan-300">{{ $session ? $session->duration_minutes.' menit' : '—' }}</output>
@@ -50,7 +56,7 @@
         <select name="status" required class="mt-2 w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2.5 text-sm">
             @foreach ($sessionStatuses as $status)
                 @if ($session || $status->value !== 'closed')
-                    <option value="{{ $status->value }}" @selected($session?->status === $status)>{{ $statusLabels[$status->value] }}</option>
+                    <option value="{{ $status->value }}" @selected($field('status', $session?->status?->value) === $status->value)>{{ $statusLabels[$status->value] }}</option>
                 @endif
             @endforeach
         </select>
@@ -59,7 +65,7 @@
         <select name="source_session_id" class="mt-2 w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2.5 text-sm">
             <option value="">Pilih sumber untuk sesi susulan</option>
             @foreach ($sourceOptions as $source)
-                <option value="{{ $source->id }}" @selected($source->id === $sourceId || ($selectedSourceGroup && $source->schedule_group_id === $selectedSourceGroup))>{{ $source->formattedWindow() }} · {{ $source->assessmentSubject->schoolClass->name }}{{ $source->schedule_group_id ? ' dan rombel satu jadwal' : '' }}</option>
+                <option value="{{ $source->id }}" @selected($source->id === (int) $sourceId || ($selectedSourceGroup && $source->schedule_group_id === $selectedSourceGroup))>{{ $source->formattedWindow() }} · {{ $source->assessmentSubject->schoolClass->name }}{{ $source->schedule_group_id ? ' dan rombel satu jadwal' : '' }}</option>
             @endforeach
         </select>
     </label>
@@ -69,7 +75,7 @@
     <div class="mt-3 grid gap-3 md:grid-cols-2">
         @foreach ($editingMembers as $member)
             <label class="text-xs text-slate-400">{{ $member->schoolClass->name }}
-                <input name="rooms[{{ $member->id }}]" value="{{ $sessions->firstWhere('assessment_subject_id', $member->id)?->room_name }}" maxlength="100" placeholder="Ruangan {{ $member->schoolClass->name }}" class="mt-2 w-full rounded-lg border border-white/10 bg-slate-950 px-3 py-2 text-sm">
+                <input name="rooms[{{ $member->id }}]" value="{{ $field('rooms.'.$member->id, $sessions->firstWhere('assessment_subject_id', $member->id)?->room_name) }}" maxlength="100" placeholder="Ruangan {{ $member->schoolClass->name }}" class="mt-2 w-full rounded-lg border border-white/10 bg-slate-950 px-3 py-2 text-sm">
             </label>
         @endforeach
     </div>

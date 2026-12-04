@@ -47,8 +47,8 @@ class SchedulingController extends Controller
     {
         $filters = $request->validate(ExamSessionFilters::rules());
         $sessionClassId = (int) ($filters['session_class_id'] ?? 0);
-        $hasWindowFilter = array_filter($request->only(['session_id', 'date', 'weekday', 'month', 'year', 'session_kind', 'status'])) !== [];
-        $matchingSessions = $hasWindowFilter ? ExamSessionFilters::sessions(ExamSession::query(), $filters)->pluck('id')->flip() : null;
+        $hasWindowFilter = array_filter($request->only(['session_id', 'date', 'weekday', 'month', 'year', 'session_kind', 'status', 'schedule_section'])) !== [];
+        $matchingSessions = $hasWindowFilter ? ExamSessionFilters::sessions(ExamSession::query(), $filters)->pluck('exam_sessions.id')->flip() : null;
 
         $catalog = AssessmentSubject::query()
             ->with([
@@ -376,6 +376,7 @@ class SchedulingController extends Controller
 
     public function updateSession(Request $request, ExamSession $examSession): RedirectResponse
     {
+        $request->merge(['editing_session' => $examSession->id]);
         $request->validate([
             'campus_id' => ['required', Rule::exists('campuses', 'id')->where('is_active', true)],
             'rooms' => ['nullable', 'array'], 'rooms.*' => ['nullable', 'string', 'max:100'],
@@ -405,7 +406,16 @@ class SchedulingController extends Controller
             app(ExamSessionService::class)->update($examSession, [], $attributes);
         }, 3);
 
-        return back()->with('status', 'Jadwal seluruh rombel diperbarui. Durasi dihitung dari waktu mulai dan selesai.');
+        $message = 'Jadwal seluruh rombel diperbarui. Durasi dihitung dari waktu mulai dan selesai.';
+        $updated = $examSession->fresh();
+        if ($updated?->kind === SessionKind::Makeup && $updated->makeup_mode !== null && $updated->makeup_mode !== $examSession->makeup_mode) {
+            return redirect()->to(route('scheduling.index', [
+                'schedule_section' => $updated->makeup_mode->value,
+                'session_id' => $updated->id,
+            ]).'#sesi-ujian')->with('status', $message);
+        }
+
+        return back()->with('status', $message);
     }
 
     private function sessionRequestForClass(Request $request, AssessmentSubject $component, ?ExamSession $session = null): Request
@@ -431,6 +441,14 @@ class SchedulingController extends Controller
         }
 
         if ($validated['kind'] === SessionKind::Makeup->value) {
+            if (($validated['makeup_mode'] ?? null) === MakeupMode::Required->value
+                && $session->makeup_mode !== MakeupMode::Required
+                && $session->assignments()->whereHas('attemptResets')->exists()) {
+                throw ValidationException::withMessages([
+                    'makeup_mode' => 'Jadwal memiliki peserta dengan riwayat percobaan. Simpan sebagai Susulan Khusus.',
+                ]);
+            }
+
             return;
         }
 
