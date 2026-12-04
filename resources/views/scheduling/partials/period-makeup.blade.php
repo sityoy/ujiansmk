@@ -10,13 +10,15 @@
     $editingMakeup = (int) old('_makeup_period') === $period->id && old('makeup_mode', 'required') === $mode;
     $makeupResult = session('period_makeup_result.period_id') === $period->id
         && session('period_makeup_result.mode') === $mode ? session('period_makeup_result.message') : null;
-    $makeupSubjectId = $makeupResult ? session('period_makeup_result.subject_id') : null;
+    $scheduledSubjects = $makeupResult ? session('period_makeup_result.subject_ids', []) : [];
+    $selectedSubjects = $editingMakeup ? (array) old('makeup_subject_ids', []) : $scheduledSubjects;
+    $makeupSubjectId = count($scheduledSubjects) === 1 ? $scheduledSubjects[0] : null;
     $firstMakeupDate = $editingMakeup ? old('makeup_starts_on') : now()->toDateString();
 @endphp
 <details class="mt-3 rounded-xl border border-white/10 p-3" @if ($editingMakeup || $makeupResult) open @endif>
     <summary class="cursor-pointer text-sm font-medium text-cyan-300">{{ $label }}</summary>
     @if ($isSubject)
-        <p class="mt-2 text-xs text-slate-400">Jadwalkan ulang satu mapel untuk seluruh rombel, termasuk peserta yang sudah selesai. Saat jadwal disimpan, jawaban dan nilai lama masuk riwayat. Peserta mengerjakan ujian dari awal dan nilai terbaru masuk ke rekap aktif.</p>
+        <p class="mt-2 text-xs text-slate-400">Jadwalkan ulang mapel yang dicentang untuk seluruh rombel, termasuk peserta yang sudah selesai. Saat jadwal disimpan, jawaban dan nilai lama masuk riwayat. Peserta mengerjakan ujian dari awal dan nilai terbaru masuk ke rekap aktif.</p>
     @else
         <p class="mt-2 text-xs text-slate-400">Jadwalkan susulan semua mapel bagi peserta aktif yang belum pernah mulai mengerjakan, termasuk yang tidak hadir pada sesi yang sudah berakhir.</p>
     @endif
@@ -32,14 +34,21 @@
         @csrf
         <input type="hidden" name="makeup_mode" value="{{ $mode }}">
         @if ($isSubject)
-            <label class="block text-xs text-slate-300 sm:col-span-2">Mata pelajaran
-                <select name="makeup_subject_id" required class="{{ $makeupInput }}">
-                    <option value="">Pilih satu mapel</option>
-                    @foreach ($makeupSubjects as $subject)
-                        <option value="{{ $subject->id }}" @selected(($editingMakeup ? old('makeup_subject_id') : $makeupSubjectId) == $subject->id)>{{ $subject->code }} · {{ $subject->name }}</option>
-                    @endforeach
-                </select>
-            </label>
+            <fieldset class="min-w-0 sm:col-span-2">
+                <legend class="text-xs text-slate-300">Mata pelajaran</legend>
+                <p class="mt-1 text-xs text-slate-400">Centang satu atau beberapa mapel. Gunakan rentang tanggal, jam, lokasi, dan status yang sama untuk pilihan ini.</p>
+                <div class="mt-2 grid max-h-56 gap-1 overflow-y-auto rounded-xl border border-white/10 bg-slate-950 p-2 sm:grid-cols-2">
+                    @forelse ($makeupSubjects as $subject)
+                        <label class="flex cursor-pointer items-start gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-white/5">
+                            <input type="checkbox" name="makeup_subject_ids[]" value="{{ $subject->id }}" class="mt-1 accent-cyan-400"
+                                @checked(in_array($subject->id, $selectedSubjects))>
+                            <span>{{ $subject->code }} · {{ $subject->name }}</span>
+                        </label>
+                    @empty
+                        <p class="px-2 py-1.5 text-xs text-slate-400 sm:col-span-2">Tambahkan komponen ujian pada periode ini untuk memilih mapel.</p>
+                    @endforelse
+                </div>
+            </fieldset>
         @endif
         <label class="block text-xs text-slate-300">Tanggal awal susulan
             <input type="date" name="makeup_starts_on" required value="{{ $firstMakeupDate }}" class="{{ $makeupInput }}">

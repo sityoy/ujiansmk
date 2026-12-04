@@ -1146,7 +1146,7 @@ class GroupedSchedulingTest extends TestCase
         ];
         $this->get(route('scheduling.index'))->assertOk()->assertSee('termasuk peserta yang sudah selesai')
             ->assertSee('ADM · Administrasi Pajak');
-        $this->post($makeupRoute, $input)->assertSessionHasErrorsIn('periodMakeup', 'makeup_subject_id');
+        $this->post($makeupRoute, $input)->assertSessionHasErrorsIn('periodMakeup', 'makeup_subject_ids');
         $this->post($makeupRoute, [...$input, 'makeup_subject_id' => $subjectId, 'makeup_end_time' => '08:05'])
             ->assertSessionHasNoErrors()
             ->assertSessionHas('period_makeup_result.message', fn ($message) => str_contains($message, 'Masih ada 4 penugasan'));
@@ -1156,7 +1156,7 @@ class GroupedSchedulingTest extends TestCase
         $input['makeup_subject_id'] = $subjectId;
         $this->post($makeupRoute, $input)->assertSessionHasNoErrors()
             ->assertSessionHas('period_makeup_result.message', '4 penugasan peserta dijadwalkan. 4 sesi susulan baru dibuat.')
-            ->assertSessionHas('period_makeup_result.subject_id', $subjectId);
+            ->assertSessionHas('period_makeup_result.subject_ids', [$subjectId]);
         $archived = $completed->attemptResets()->sole();
         $this->assertSame($oldAttempt->id, $archived->original_attempt_id);
         $this->assertSame('82.00', $archived->snapshot['score']);
@@ -1174,6 +1174,82 @@ class GroupedSchedulingTest extends TestCase
         $this->post($makeupRoute, $input)->assertSessionHasNoErrors();
         $this->assertDatabaseCount('exam_attempt_resets', 2);
         $this->assertSame(5, ExamSession::query()->where('kind', SessionKind::Makeup)->count());
+    }
+
+    public function test_special_makeup_schedules_selected_subjects_in_one_request(): void
+    {
+        [$components, $campus] = $this->makeComponents();
+        $firstComponent = $components[0];
+        $period = $firstComponent->assessmentPeriod;
+        $informatics = Subject::create(['code' => 'INF', 'name' => 'Informatika', 'is_active' => true]);
+        $english = Subject::create(['code' => 'ING', 'name' => 'Bahasa Inggris', 'is_active' => true]);
+        $outsidePeriod = Subject::create(['code' => 'BIO', 'name' => 'Biologi', 'is_active' => true]);
+        $otherPeriod = $period->replicate()->fill(['code' => 'ASAS-LAIN']);
+        $otherPeriod->save();
+        $firstComponent->replicate()->fill([
+            'assessment_period_id' => $otherPeriod->id, 'subject_id' => $outsidePeriod->id,
+        ])->save();
+
+        $secondComponent = $firstComponent->replicate()->fill(['subject_id' => $informatics->id]);
+        $secondComponent->save();
+        $unselectedComponent = $firstComponent->replicate()->fill(['subject_id' => $english->id]);
+        $unselectedComponent->save();
+        foreach ([[$firstComponent, '08:00:00'], [$secondComponent, '10:00:00'], [$unselectedComponent, '12:00:00']] as [$component, $time]) {
+            $this->post(route('scheduling.sessions.store'), [
+                ...$this->scheduleData($component, $campus),
+                'starts_at' => '2026-11-11 '.$time,
+            ])->assertSessionHasNoErrors();
+        }
+
+        $first = $firstComponent->assignments()->sole();
+        $second = $secondComponent->assignments()->sole();
+        $unselected = $unselectedComponent->assignments()->sole();
+        foreach ([$first, $second, $unselected] as $assignment) {
+            $assignment->update(['status' => AssignmentStatus::Completed]);
+            $assignment->attempt()->create([
+                'status' => AttemptStatus::Submitted, 'score' => 85,
+                'started_at' => $assignment->examSession->starts_at, 'submitted_at' => $assignment->examSession->ends_at,
+                'device_session_hash' => str_repeat('a', 64),
+            ]);
+        }
+
+        $this->travelTo(now()->setTime(14, 30));
+        $makeupRoute = route('scheduling.periods.makeup', $period);
+        $input = [
+            'campus_id' => $campus->id, 'makeup_starts_on' => '2026-11-12', 'makeup_ends_on' => '2026-11-12',
+            'makeup_start_time' => '08:00', 'makeup_end_time' => '12:00', 'makeup_status' => 'published',
+            'makeup_mode' => 'subject',
+        ];
+
+        $this->get(route('scheduling.index'))->assertOk()
+            ->assertSee('name="makeup_subject_ids[]"', false)
+            ->assertSee('Centang satu atau beberapa mapel');
+        $this->post($makeupRoute, $input + ['makeup_subject_ids' => [$firstComponent->subject_id, $outsidePeriod->id]])
+            ->assertSessionHasErrorsIn('periodMakeup', 'makeup_subject_ids.1');
+        $this->post($makeupRoute, $input + ['makeup_subject_ids' => [$informatics->id, $informatics->id]])
+            ->assertSessionHasErrorsIn('periodMakeup', 'makeup_subject_ids.1');
+        $this->assertDatabaseCount('exam_attempt_resets', 0);
+
+        $input['makeup_subject_ids'] = [$firstComponent->subject_id, $informatics->id];
+        $this->post($makeupRoute, $input)->assertSessionHasNoErrors()
+            ->assertSessionHas('period_makeup_result.subject_ids', $input['makeup_subject_ids'])
+            ->assertSessionHas('period_makeup_result.message', '4 penugasan peserta dijadwalkan. 4 sesi susulan baru dibuat.');
+
+        $firstMakeup = $first->fresh()->examSession;
+        $secondMakeup = $second->fresh()->examSession;
+        $this->assertSame($firstComponent->id, $firstMakeup->assessment_subject_id);
+        $this->assertSame($secondComponent->id, $secondMakeup->assessment_subject_id);
+        $this->assertSame('subject', $firstMakeup->makeup_mode->value);
+        $this->assertSame('subject', $secondMakeup->makeup_mode->value);
+        $this->assertTrue($secondMakeup->starts_at->greaterThanOrEqualTo($firstMakeup->ends_at));
+        $this->assertSame('85.00', $first->attemptResets()->sole()->snapshot['score']);
+        $this->assertSame('85.00', $second->attemptResets()->sole()->snapshot['score']);
+        $this->assertSame($unselected->exam_session_id, $unselected->fresh()->exam_session_id);
+        $this->assertSame(AttemptStatus::Submitted, $unselected->attempt()->sole()->status);
+
+        $this->post($makeupRoute, $input)->assertSessionHasNoErrors();
+        $this->assertDatabaseCount('exam_attempt_resets', 2);
+        $this->assertSame(4, ExamSession::query()->where('kind', SessionKind::Makeup)->count());
     }
 
     private function scheduleData(AssessmentSubject $component, Campus $campus): array

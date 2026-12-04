@@ -30,9 +30,9 @@ class PeriodMakeupScheduler
             $campus = Campus::query()->where('is_active', true)->lockForUpdate()->findOrFail($settings['campus_id']);
             $period = AssessmentPeriod::query()->lockForUpdate()->findOrFail($period->id);
             $now = CarbonImmutable::now();
-            $subjectId = $settings['makeup_subject_id'] ?? null;
-            $retake = $subjectId !== null && (bool) ($settings['include_completed'] ?? false);
-            $mode = $retake ? MakeupMode::Subject : MakeupMode::Required;
+            $subjectIds = $settings['makeup_subject_ids'] ?? [];
+            $mode = MakeupMode::from($settings['makeup_mode']);
+            $retake = $mode === MakeupMode::Subject;
             $eligibleAssignments = fn (Builder $assignments) => $assignments->forActiveStudents()
                 ->where(fn (Builder $eligible) => $retake
                     ? $eligible->awaitingMakeup()->orWhere(fn (Builder $completed) => $completed
@@ -49,7 +49,7 @@ class PeriodMakeupScheduler
                 ->where(fn (Builder $ended) => $ended->where('status', SessionStatus::Closed)->orWhere('ends_at', '<=', $now))
                 ->whereHas('assignments', $eligibleAssignments);
             $components = $period->assessmentSubjects()->whereHas('examSessions', $eligibleSources)
-                ->when($subjectId, fn (Builder $components, $id) => $components->where('subject_id', $id))
+                ->when($subjectIds, fn (Builder $components) => $components->whereIn('subject_id', $subjectIds))
                 ->orderBy('id')->lockForUpdate()->get()->keyBy('id');
             if ($components->isEmpty()) {
                 return ['sessions' => 0, 'participants' => 0, 'remaining' => 0];
