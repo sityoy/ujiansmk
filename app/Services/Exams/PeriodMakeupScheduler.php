@@ -48,7 +48,20 @@ class PeriodMakeupScheduler
                 ->where('status', '!=', SessionStatus::Draft)
                 ->where('starts_at', '<=', $now)
                 ->where(fn (Builder $ended) => $ended->where('status', SessionStatus::Closed)->orWhere('ends_at', '<=', $now));
-            $eligibleSources = fn (Builder $sessions) => $sessions->tap($endedSources)->whereHas('assignments', $eligibleAssignments);
+            $pendingAssignments = fn (Builder $assignments) => $assignments->forActiveStudents()->awaitingMakeup();
+            $pendingSources = fn (Builder $sessions) => $sessions
+                ->where('kind', SessionKind::Makeup)
+                ->where('starts_at', '>', $now)
+                ->where('status', '!=', SessionStatus::Closed)
+                ->where(fn (Builder $mode) => $mode->whereNull('makeup_mode')->orWhere('makeup_mode', MakeupMode::Required))
+                ->where(fn (Builder $source) => $source->whereHas('sourceSession', $endedSources)
+                    ->orWhere(fn (Builder $unlinked) => $unlinked->whereNull('source_session_id')
+                        ->whereHas('assessmentSubject.examSessions', $endedSources)));
+            $eligibleSources = fn (Builder $sessions) => $sessions
+                ->where(fn (Builder $sources) => $sources
+                    ->where(fn (Builder $ended) => $ended->tap($endedSources)->whereHas('assignments', $eligibleAssignments))
+                    ->when($retake, fn (Builder $sources) => $sources
+                        ->orWhere(fn (Builder $pending) => $pending->tap($pendingSources)->whereHas('assignments', $pendingAssignments))));
             $selectedComponents = $period->assessmentSubjects()
                 ->when($subjectIds, fn (Builder $components) => $components->whereIn('subject_id', $subjectIds));
             $emptySummary = ['sessions' => 0, 'participants' => 0, 'remaining' => 0, 'ended' => false, 'already_scheduled' => 0];
@@ -75,8 +88,17 @@ class PeriodMakeupScheduler
             $regularId = fn (ExamSession $session): ?int => $session->kind === SessionKind::Regular
                 ? $session->id : $session->source_session_id;
             $sourceKey = fn (ExamSession $session): int|string => $regularId($session) ?? 'component-'.$session->assessment_subject_id;
+            $pending = $sources->filter(fn (ExamSession $session) => $session->starts_at->gt($now));
+            $pendingRequired = $pending->where('makeup_mode', MakeupMode::Required)
+                ->loadMissing('sourceSession:id,duration_minutes')->keyBy('id');
+            $duration = fn (ExamSession $source): int => (int) ($pendingRequired->get($source->id)?->sourceSession?->duration_minutes
+                ?? $source->duration_minutes);
+            $pendingIds = $pending->modelKeys();
             $rosters = ExamAssignment::query()->whereIn('exam_session_id', $sources->modelKeys())
                 ->tap($eligibleAssignments)
+                ->when($pendingIds !== [], fn (Builder $query) => $query
+                    ->where(fn (Builder $roster) => $roster->whereNotIn('exam_session_id', $pendingIds)
+                        ->orWhere(fn (Builder $pending) => $pending->whereIn('exam_session_id', $pendingIds)->tap($pendingAssignments))))
                 ->when($retake, fn (Builder $query) => $query->with('attempt:id,exam_assignment_id'))
                 ->orderBy('id')->lockForUpdate()->get()->groupBy('exam_session_id');
             $subjectOf = fn (ExamSession $session): int => $components[$session->assessment_subject_id]->subject_id;
@@ -87,16 +109,15 @@ class PeriodMakeupScheduler
             }
 
             $place = function (ExamSession $source, ExamSession $target, Collection $roster, bool $created) use ($actor, $retake, $subjectOf, &$subjects): void {
-                $moved = $this->place($source, $target, $roster, $actor, $retake);
+                $moved = $source->is($target) ? $roster->count() : $this->place($source, $target, $roster, $actor, $retake);
                 $subjectId = $subjectOf($source);
                 $subjects[$subjectId]['participants'] += $moved;
                 $subjects[$subjectId]['sessions'] += (int) $created;
                 $subjects[$subjectId]['remaining'] -= $moved;
             };
 
-            // A special retake may start after an explicit closure even if the original end time was later.
-            $sourceEnd = fn (ExamSession $source) => $retake && $source->status === SessionStatus::Closed
-                ? $now : $source->ends_at->toImmutable();
+            // Special retakes can use a closed session or replace a makeup that has not started.
+            $sourceEnd = fn (ExamSession $source) => $retake ? $now : $source->ends_at->toImmutable();
 
             $firstStart = CarbonImmutable::parse($settings['makeup_starts_on'].' '.$settings['makeup_start_time']);
             $lastEnd = CarbonImmutable::parse($settings['makeup_ends_on'].' '.$settings['makeup_end_time']);
@@ -107,7 +128,7 @@ class PeriodMakeupScheduler
                 ->where(fn (Builder $sessions) => $sessions->whereIn('source_session_id', $regularIds)
                     ->when($unlinkedComponents->isNotEmpty(), fn (Builder $sessions) => $sessions
                         ->orWhere(fn (Builder $unlinked) => $unlinked->whereNull('source_session_id')
-                            ->where('makeup_mode', $mode)->whereIn('assessment_subject_id', $unlinkedComponents))))
+                            ->whereIn('assessment_subject_id', $unlinkedComponents))))
                 ->where('kind', SessionKind::Makeup)
                 ->where(fn (Builder $sessions) => $sessions->whereNull('makeup_mode')->orWhere('makeup_mode', $mode))
                 ->where('status', $settings['makeup_status'])
@@ -121,13 +142,15 @@ class PeriodMakeupScheduler
                     && $session->ends_at->toTimeString() <= $lastEnd->toTimeString())
                 ->sortBy('starts_at')->groupBy($sourceKey);
             foreach ($sources as $source) {
-                foreach ($existing->get($sourceKey($source), collect()) as $target) {
+                $targets = $existing->get($sourceKey($source), collect())
+                    ->sortBy(fn (ExamSession $target) => $target->id !== $source->id);
+                foreach ($targets as $target) {
                     $roster = $rosters->get($source->id, collect());
                     if ($roster->isEmpty()) {
                         break;
                     }
                     if ($target->assessment_subject_id !== $source->assessment_subject_id
-                        || (int) $target->duration_minutes !== (int) $source->duration_minutes
+                        || (int) $target->duration_minutes !== $duration($source)
                         || $target->starts_at->lt($sourceEnd($source))) {
                         continue;
                     }
@@ -141,12 +164,12 @@ class PeriodMakeupScheduler
             }
 
             $groups = $sources->filter(fn (ExamSession $source) => $rosters->get($source->id)?->isNotEmpty())
-                ->groupBy(fn (ExamSession $source) => ($source->schedule_group_id ?? 'session-'.$source->id).':'.$source->duration_minutes);
+                ->groupBy(fn (ExamSession $source) => ($source->schedule_group_id ?? 'session-'.$source->id).':'.$duration($source));
             foreach ($groups as $group) {
                 $studentIds = $group->flatMap(fn (ExamSession $source) => $rosters[$source->id]->pluck('student_id'))->unique();
-                $minutes = (int) $group->first()->duration_minutes;
+                $minutes = $duration($group->first());
                 $availableFrom = max($now, $group->map($sourceEnd)->max())->ceilMinute();
-                $startsAt = $this->findStart($firstStart, $lastEnd, $availableFrom, $minutes, $studentIds);
+                $startsAt = $this->findStart($firstStart, $lastEnd, $availableFrom, $minutes, $studentIds, $group->modelKeys());
                 if ($startsAt === null) {
                     continue;
                 }
@@ -199,6 +222,7 @@ class PeriodMakeupScheduler
         CarbonImmutable $availableFrom,
         int $minutes,
         Collection $studentIds,
+        array $sourceIds,
     ): ?CarbonImmutable {
         $opens = $firstStart->toTimeString();
         $closes = $lastEnd->toTimeString();
@@ -210,7 +234,8 @@ class PeriodMakeupScheduler
             return null;
         }
 
-        $busy = ExamSession::query()->where('starts_at', '<', $lastEnd)->where('ends_at', '>', $earliest)
+        $busy = ExamSession::query()->whereNotIn('id', $sourceIds)
+            ->where('starts_at', '<', $lastEnd)->where('ends_at', '>', $earliest)
             ->where('status', '!=', SessionStatus::Closed)
             ->whereHas('assignments', fn (Builder $assignments) => $assignments
                 ->whereIn('student_id', $studentIds)->whereIn('status', [AssignmentStatus::Scheduled, AssignmentStatus::Started]))

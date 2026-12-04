@@ -1377,6 +1377,80 @@ class GroupedSchedulingTest extends TestCase
             ->assertSee('data-exam-state="waiting"', false);
     }
 
+    public function test_special_makeup_recovers_rosters_already_waiting_in_other_makeup_modes(): void
+    {
+        [$components, $campus] = $this->makeComponents();
+        $ekb = $components[0];
+        $ekb->subject->update(['code' => 'EKB', 'name' => 'Ekonomi Bisnis']);
+        $kikSubject = Subject::create(['code' => 'KIK', 'name' => 'Kreativitas, Inovasi dan Kewirausahaan', 'is_active' => true]);
+        $kik = $ekb->replicate()->fill(['subject_id' => $kikSubject->id]);
+        $kik->save();
+        foreach (['tambahan', 'aktif'] as $suffix) {
+            Student::create([
+                'school_class_id' => $kik->school_class_id, 'student_number' => 'KIK-'.$suffix,
+                'full_name' => 'Peserta '.$suffix, 'is_active' => true,
+            ]);
+        }
+        foreach ([[$ekb, '08:00:00'], [$kik, '10:00:00']] as [$component, $time]) {
+            $this->post(route('scheduling.sessions.store'), [
+                ...$this->scheduleData($component, $campus), 'scope' => 'class', 'starts_at' => '2026-11-11 '.$time,
+            ])->assertSessionHasNoErrors();
+        }
+
+        $ekbRegular = $ekb->examSessions()->sole();
+        $kikRegular = $kik->examSessions()->sole();
+        $makeup = function (ExamSession $regular, ?MakeupMode $mode, string $dateTime, bool $linked): ExamSession {
+            $start = \Illuminate\Support\Carbon::parse($dateTime);
+            $session = $regular->replicate()->fill([
+                'schedule_group_id' => null, 'kind' => SessionKind::Makeup, 'makeup_mode' => $mode,
+                'source_session_id' => $linked ? $regular->id : null,
+                'starts_at' => $start->toDateTimeString(), 'ends_at' => $start->copy()->addMinutes(75)->toDateTimeString(),
+            ]);
+            $session->save();
+
+            return $session;
+        };
+        $ekbPending = $makeup($ekbRegular, null, '2026-11-12 11:30:00', false);
+        $kikPending = $makeup($kikRegular, null, '2026-11-12 09:30:00', true);
+        $kikRequired = $makeup($kikRegular, MakeupMode::Required, '2026-11-12 07:00:00', true);
+        $kikRequired->update(['ends_at' => '2026-11-12 14:00:00', 'duration_minutes' => 420]);
+        $kikActive = $makeup($kikRegular, null, '2026-11-11 14:00:00', true);
+        $ekbRegular->assignments()->update(['exam_session_id' => $ekbPending->id]);
+        [$alreadyPlaced, $inRequired, $working] = $kikRegular->assignments()->orderBy('id')->get()->all();
+        $alreadyPlaced->update(['exam_session_id' => $kikPending->id]);
+        $inRequired->update(['exam_session_id' => $kikRequired->id]);
+        $working->update(['exam_session_id' => $kikActive->id, 'status' => AssignmentStatus::Started]);
+        $attempt = $working->attempt()->create([
+            'status' => AttemptStatus::InProgress, 'started_at' => '2026-11-11 14:00:00',
+            'device_session_hash' => str_repeat('a', 64),
+        ]);
+
+        $this->travelTo(now()->setTime(14, 30));
+        $period = $ekb->assessmentPeriod;
+        $route = route('scheduling.periods.makeup', $period);
+        $input = [
+            'campus_id' => $campus->id, 'makeup_starts_on' => '2026-11-12', 'makeup_ends_on' => '2026-11-12',
+            'makeup_start_time' => '08:00', 'makeup_end_time' => '14:00', 'makeup_status' => 'published',
+            'makeup_mode' => 'subject', 'makeup_subject_ids' => [$ekb->subject_id, $kik->subject_id],
+        ];
+        $this->post($route, $input)->assertSessionHasNoErrors()
+            ->assertSessionHas('period_makeup_result.message', '5 penugasan peserta dijadwalkan. 0 sesi susulan baru dibuat.');
+        $this->assertSame(MakeupMode::Subject, $ekbPending->fresh()->makeup_mode);
+        $this->assertSame(MakeupMode::Subject, $kikPending->fresh()->makeup_mode);
+        $this->assertSame($kikPending->id, $inRequired->fresh()->exam_session_id);
+        $this->assertSame(0, $kikRequired->assignments()->count());
+        $this->assertSame($kikActive->id, $working->fresh()->exam_session_id);
+        $this->assertModelExists($attempt);
+        $this->assertDatabaseCount('exam_attempt_resets', 0);
+        $this->get(route('scheduling.index', ['schedule_section' => 'subject', 'session_period_id' => $period->id]))
+            ->assertOk()->assertViewHas('components', fn ($items) => $items->count() === 2);
+
+        $this->post($route, $input)->assertSessionHasNoErrors()
+            ->assertSessionHas('period_makeup_result.subjects.'.$ekb->subject_id.'.already_scheduled', 3)
+            ->assertSessionHas('period_makeup_result.subjects.'.$kik->subject_id.'.already_scheduled', 2);
+        $this->assertSame(4, ExamSession::query()->where('kind', SessionKind::Makeup)->count());
+    }
+
     private function scheduleData(AssessmentSubject $component, Campus $campus): array
     {
         return [

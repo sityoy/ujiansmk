@@ -20,7 +20,7 @@
 <details class="mt-3 rounded-xl border border-white/10 p-3" @if ($editingMakeup || $makeupResult) open @endif>
     <summary class="cursor-pointer text-sm font-medium text-cyan-300">{{ $label }}</summary>
     @if ($isSubject)
-        <p class="mt-2 text-xs text-slate-400">Jadwalkan ulang mapel yang dicentang untuk seluruh rombel, termasuk peserta yang sudah selesai. Saat jadwal disimpan, jawaban dan nilai lama masuk riwayat. Peserta mengerjakan ujian dari awal dan nilai terbaru masuk ke rekap aktif.</p>
+        <p class="mt-2 text-xs text-slate-400">Jadwalkan ulang mapel yang dicentang untuk seluruh rombel, termasuk peserta yang sudah selesai. Peserta yang belum mulai di Wajib Susulan atau Susulan belum ditentukan dapat ikut dipindahkan. Saat jadwal disimpan, jawaban dan nilai lama masuk riwayat. Peserta mengerjakan ujian dari awal dan nilai terbaru masuk ke rekap aktif.</p>
     @else
         <p class="mt-2 text-xs text-slate-400">Jadwalkan susulan semua mapel bagi peserta aktif yang belum pernah mulai mengerjakan, termasuk yang tidak hadir pada sesi yang sudah berakhir.</p>
     @endif
