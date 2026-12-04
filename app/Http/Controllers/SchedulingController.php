@@ -524,18 +524,24 @@ class SchedulingController extends Controller
         }
 
         if ($isMakeup) {
-            if (
+            $editingUnlinkedSpecial = $sourceSession === null
+                && $currentSession?->kind === SessionKind::Makeup
+                && $currentSession->makeup_mode === MakeupMode::Subject
+                && $currentSession->source_session_id === null
+                && ($validated['makeup_mode'] ?? MakeupMode::Subject->value) === MakeupMode::Subject->value;
+
+            if (! $editingUnlinkedSpecial && (
                 ! $sourceSession
                 || ($currentSession && $sourceSession->is($currentSession))
                 || $sourceSession->kind !== SessionKind::Regular
                 || $sourceSession->assessment_subject_id !== $component->id
-            ) {
+            )) {
                 throw ValidationException::withMessages([
                     'source_session_id' => 'Sesi susulan harus merujuk sesi reguler dari mapel dan kelas yang sama.',
                 ]);
             }
 
-            if ($startsAt->lt($sourceSession->ends_at)) {
+            if ($sourceSession && $startsAt->lt($sourceSession->ends_at)) {
                 throw ValidationException::withMessages([
                     'starts_at' => 'Sesi susulan harus dimulai setelah sesi reguler selesai.',
                 ]);
@@ -726,6 +732,9 @@ class SchedulingController extends Controller
         $message = $result['participants'] || $result['remaining']
             ? $result['participants'].' penugasan peserta dijadwalkan. '.$result['sessions'].' sesi susulan baru dibuat.'
             : 'Tidak ada peserta yang masih perlu ditempatkan dari sesi asal yang sudah selesai.';
+        if ($result['participants'] === 0 && $result['remaining'] === 0 && array_sum(array_column($result['subjects'], 'already_scheduled')) > 0) {
+            $message = 'Sebagian atau seluruh peserta sudah memiliki jadwal Susulan Khusus. Lihat rincian tiap mapel.';
+        }
         if ($result['remaining'] > 0) {
             $message .= ' Masih ada '.$result['remaining'].' penugasan tanpa jam yang cocok. Perluas rentang susulan dan jalankan lagi.';
         }

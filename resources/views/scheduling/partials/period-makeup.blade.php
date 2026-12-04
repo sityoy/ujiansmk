@@ -36,9 +36,12 @@
                             @if ($result['participants'])
                                 <p class="text-cyan-200">{{ $result['participants'] }} penugasan peserta masuk jadwal · {{ $result['sessions'] }} sesi baru</p>
                             @endif
+                            @if (! empty($result['already_scheduled']))
+                                <p class="text-cyan-200">{{ $result['already_scheduled'] }} penugasan sudah memiliki jadwal Susulan Khusus.</p>
+                            @endif
                             @if ($result['remaining'])
                                 <p class="text-amber-200">{{ $result['remaining'] }} penugasan belum dijadwalkan. Perpanjang rentang jam atau tanggal susulan.</p>
-                            @elseif (! $result['participants'])
+                            @elseif (! $result['participants'] && empty($result['already_scheduled']))
                                 <p class="text-slate-300">{{ $result['ended'] ? 'Belum ada peserta yang perlu dipindahkan dari sesi asal yang sudah selesai.' : 'Mapel ini belum memiliki sesi asal yang sudah berakhir.' }}</p>
                             @endif
                         </div>

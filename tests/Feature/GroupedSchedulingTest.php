@@ -1281,14 +1281,14 @@ class GroupedSchedulingTest extends TestCase
 
         $this->post($makeupRoute, [...$input, 'makeup_end_time' => '15:00'])->assertSessionHasNoErrors()
             ->assertSessionHas('period_makeup_result.subjects.'.$kik->subject_id, [
-                'sessions' => 0, 'participants' => 0, 'remaining' => 1, 'ended' => true,
+                'sessions' => 0, 'participants' => 0, 'remaining' => 1, 'ended' => true, 'already_scheduled' => 0,
             ]);
         $this->post($makeupRoute, $input)->assertSessionHasNoErrors()
             ->assertSessionHas('period_makeup_result.subjects.'.$kik->subject_id, [
-                'sessions' => 1, 'participants' => 1, 'remaining' => 0, 'ended' => true,
+                'sessions' => 1, 'participants' => 1, 'remaining' => 0, 'ended' => true, 'already_scheduled' => 0,
             ])
             ->assertSessionHas('period_makeup_result.subjects.'.$ekbSubject->id, [
-                'sessions' => 0, 'participants' => 0, 'remaining' => 0, 'ended' => false,
+                'sessions' => 0, 'participants' => 0, 'remaining' => 0, 'ended' => false, 'already_scheduled' => 0,
             ]);
         $this->get(route('scheduling.index'))->assertOk()
             ->assertSee('Lihat jadwal KIK')
@@ -1301,6 +1301,80 @@ class GroupedSchedulingTest extends TestCase
         $this->assertSame($ekbSource->id, $ekb->assignments()->sole()->exam_session_id);
         $this->get(route('scheduling.index', ['schedule_section' => 'subject', 'session_period_id' => $period->id]))
             ->assertOk()->assertViewHas('components', fn ($items) => $items->count() === 1 && $items->first()->id === $kik->id);
+    }
+
+    public function test_special_makeup_restarts_all_finished_assignments_including_older_makeup_sessions(): void
+    {
+        [$components, $campus] = $this->makeComponents();
+        $this->post(route('scheduling.sessions.store'), $this->scheduleData($components[0], $campus))
+            ->assertSessionHasNoErrors();
+        $assignments = $components->take(3)->map(fn ($component) => $component->assignments()->sole());
+        [$regular, $legacy, $archivedOnly] = $assignments->all();
+        $legacySource = $legacy->examSession->replicate()->fill([
+            'kind' => SessionKind::Makeup, 'status' => SessionStatus::Closed, 'schedule_group_id' => null,
+            'starts_at' => '2026-11-11 10:00:00', 'ends_at' => '2026-11-11 11:15:00',
+        ]);
+        $legacySource->save();
+        $legacy->update(['exam_session_id' => $legacySource->id]);
+        $this->assertNull($legacySource->source_session_id);
+
+        foreach ([$regular, $legacy] as $assignment) {
+            $assignment->update(['status' => AssignmentStatus::Completed]);
+            $assignment->attempt()->create([
+                'status' => AttemptStatus::Submitted, 'score' => 88,
+                'started_at' => '2026-11-11 10:00:00', 'submitted_at' => '2026-11-11 11:00:00',
+                'device_session_hash' => str_repeat('a', 64),
+            ]);
+        }
+        $archivedOnly->update(['status' => AssignmentStatus::Completed]);
+        $legacyAttempt = $legacy->attempt()->sole();
+        $question = $components[1]->questions()->create([
+            'question_type' => ExamQuestionType::Essay, 'question_text' => 'Jelaskan jawaban.', 'position' => 1, 'points' => 10,
+        ]);
+        $legacyAttempt->answers()->create(['exam_question_id' => $question->id, 'answer' => 'Jawaban lama', 'points_awarded' => 8]);
+
+        $this->travelTo(now()->setTime(14, 0));
+        $period = $components[0]->assessmentPeriod;
+        $subject = $components[0]->subject;
+        $route = route('scheduling.periods.makeup', $period);
+        $input = [
+            'campus_id' => $campus->id, 'makeup_starts_on' => '2026-11-12', 'makeup_ends_on' => '2026-11-12',
+            'makeup_start_time' => '08:00', 'makeup_end_time' => '12:00', 'makeup_status' => 'published',
+            'makeup_mode' => 'subject', 'makeup_subject_ids' => [$subject->id],
+        ];
+        $this->post($route, $input)->assertSessionHasNoErrors()
+            ->assertSessionHas('period_makeup_result.subjects.'.$subject->id.'.participants', 3);
+
+        foreach ($assignments as $assignment) {
+            $retake = $assignment->fresh();
+            $this->assertSame(AssignmentStatus::Scheduled, $retake->status);
+            $this->assertSame(MakeupMode::Subject, $retake->examSession->makeup_mode);
+            $this->assertSame($assignment->assessment_subject_id, $retake->examSession->assessment_subject_id);
+            $this->assertNull($retake->attempt);
+        }
+        $target = $legacy->fresh()->examSession;
+        $this->assertNull($target->source_session_id);
+        $snapshot = $legacy->attemptResets()->sole()->snapshot;
+        $this->assertSame('88.00', $snapshot['score']);
+        $this->assertSame('Jawaban lama', $snapshot['answers'][0]['answer']);
+        $this->assertSame($legacySource->id, $snapshot['source_session_id']);
+
+        $this->post($route, $input)->assertSessionHasNoErrors()
+            ->assertSessionHas('period_makeup_result.subjects.'.$subject->id.'.already_scheduled', 3);
+        $this->assertSame($target->id, $legacy->fresh()->exam_session_id);
+        $this->assertDatabaseCount('exam_attempt_resets', 2);
+        $this->patch(route('scheduling.sessions.update', $target), [
+            'campus_id' => $campus->id, 'kind' => 'makeup', 'makeup_mode' => 'subject', 'status' => 'published',
+            'starts_at' => '2026-11-12 10:00:00', 'ends_at' => '2026-11-12 11:15:00',
+        ])->assertSessionHasNoErrors();
+        $this->assertSame('10:00', $target->fresh()->starts_at->format('H:i'));
+
+        $user = User::factory()->create(['role' => UserRole::Student]);
+        $legacy->student->update(['user_id' => $user->id]);
+        $this->actingAs($user)
+            ->get(route('student.exams.index', ['date' => '2026-11-12']))
+            ->assertOk()->assertSee($subject->name)->assertSee('10.00–11.15 WIB')->assertSee('Susulan')
+            ->assertSee('data-exam-state="waiting"', false);
     }
 
     private function scheduleData(AssessmentSubject $component, Campus $campus): array
