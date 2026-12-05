@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\AssignmentStatus;
 use App\Enums\UserRole;
 use App\Models\AcademicYear;
 use App\Models\AssessmentPeriod;
@@ -50,7 +51,13 @@ class AcademicDataController extends Controller
         $studentQuery = Student::query()
             ->with(['schoolClass.academicYear', 'user'])
             ->with(['examRooms' => fn ($query) => $query->where('assessment_period_id', $roomPeriod?->id ?? 0)])
-            ->when($roomPeriod, fn ($query) => $query->whereHas('schoolClass', fn ($classes) => $classes->where('academic_year_id', $roomPeriod->academic_year_id)))
+            ->when($roomPeriod, fn ($query) => $query
+                ->whereHas('schoolClass', fn ($classes) => $classes->where('academic_year_id', $roomPeriod->academic_year_id))
+                ->whereHas('examAssignments', fn ($assignments) => $assignments
+                    ->where('status', '!=', AssignmentStatus::Cancelled)
+                    ->whereHas('assessmentSubject', fn ($subjects) => $subjects->where('assessment_period_id', $roomPeriod->id))
+                    ->whereHas('examSession', fn ($sessions) => $sessions
+                        ->whereColumn('exam_sessions.assessment_subject_id', 'exam_assignments.assessment_subject_id'))))
             ->when($studentSearch !== '', function ($query) use ($studentSearch, $roomPeriod): void {
                 $query->where(function ($searchQuery) use ($studentSearch, $roomPeriod): void {
                     $searchQuery

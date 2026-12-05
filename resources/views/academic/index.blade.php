@@ -279,7 +279,12 @@
             <form method="GET" action="{{ route('academic.index') }}#student-list" class="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-[minmax(180px,1fr)_minmax(160px,240px)_140px_130px_auto]">
                 <input type="hidden" name="class_year" value="{{ $classYearId }}">
                 <input type="hidden" name="class_per_page" value="{{ $classPerPage }}">
-                <x-assessment-period-select :periods="$assessmentPeriods" :selected="$roomPeriod?->id" name="room_period_id" label="Periode pengaturan ruangan" class="sm:col-span-2 xl:col-span-5" />
+                <x-assessment-period-select :periods="$assessmentPeriods" :selected="$roomPeriod?->id" name="room_period_id" label="Periode ujian" class="sm:col-span-2 xl:col-span-5" />
+                @if ($roomPeriod)
+                    <p class="text-xs text-slate-400 sm:col-span-2 xl:col-span-5">
+                        Daftar menampilkan peserta yang ditugaskan pada periode {{ $roomPeriod->name }}.
+                    </p>
+                @endif
                 <label class="text-xs font-medium text-slate-400">
                     Pencarian siswa
                     <input name="student_search" value="{{ $studentSearch }}" placeholder="Nama, NIS, NISN, ruangan..."

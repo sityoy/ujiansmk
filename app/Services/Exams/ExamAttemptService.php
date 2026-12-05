@@ -55,6 +55,12 @@ class ExamAttemptService
     ): ExamAttempt {
         $assignment->loadMissing(['examSession', 'assessmentSubject.questions', 'assessmentSubject.assessmentPeriod']);
         $session = $assignment->examSession;
+        if ($session->assessment_subject_id !== $assignment->assessment_subject_id) {
+            throw ValidationException::withMessages([
+                'exam' => 'Sesi ujian tidak sesuai dengan periode dan mapel penugasan siswa.',
+            ]);
+        }
+
         $existing = $assignment->attempt;
 
         if ($existing) {

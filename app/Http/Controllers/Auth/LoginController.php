@@ -73,7 +73,9 @@ class LoginController extends Controller
         $request->session()->invalidate();
         $request->session()->regenerateToken();
 
-        return redirect()->route('login')
+        $mobile = str_contains($request->userAgent() ?? '', ' SISMobile/');
+
+        return redirect()->route('login', $mobile ? ['sis_mobile_logout' => '1'] : [])
             ->with('status', 'Anda telah keluar dengan aman.');
     }
 }
