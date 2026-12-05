@@ -2,11 +2,19 @@
 
 namespace Tests\Feature;
 
+use App\Enums\AssignmentStatus;
+use App\Enums\SessionKind;
+use App\Enums\SessionStatus;
 use App\Enums\UserRole;
 use App\Models\AcademicYear;
 use App\Models\AssessmentPeriod;
+use App\Models\AssessmentSubject;
+use App\Models\Campus;
+use App\Models\ExamAssignment;
+use App\Models\ExamSession;
 use App\Models\SchoolClass;
 use App\Models\Student;
+use App\Models\Subject;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Collection;
@@ -101,6 +109,26 @@ class StudentRoomTest extends TestCase
         [$first, $second] = $this->makeStudents();
         $first->examRooms()->where('assessment_period_id', $this->period->id)->update(['room_name' => 'Lab Bahasa']);
         $second->examRooms()->delete();
+        $subject = Subject::create(['code' => 'BHS', 'name' => 'Bahasa', 'is_active' => true]);
+        $teacher = User::factory()->create(['role' => UserRole::Teacher]);
+        $component = AssessmentSubject::create([
+            'assessment_period_id' => $this->period->id, 'school_class_id' => $first->school_class_id,
+            'subject_id' => $subject->id, 'teacher_user_id' => $teacher->id,
+        ]);
+        $campus = Campus::create([
+            'name' => 'Sekolah', 'latitude' => -6.2, 'longitude' => 106.8,
+            'radius_meters' => 100, 'max_accuracy_meters' => 50, 'is_active' => true,
+        ]);
+        $session = ExamSession::create([
+            'assessment_subject_id' => $component->id, 'campus_id' => $campus->id,
+            'kind' => SessionKind::Regular, 'status' => SessionStatus::Published,
+            'starts_at' => now()->addDay(), 'ends_at' => now()->addDay()->addHour(), 'duration_minutes' => 60,
+        ]);
+        ExamAssignment::create([
+            'assessment_subject_id' => $component->id, 'exam_session_id' => $session->id,
+            'student_id' => $first->id, 'status' => AssignmentStatus::Scheduled, 'assigned_at' => now(),
+        ]);
+
         $admin = User::factory()->create(['role' => UserRole::SuperAdmin]);
         $this->actingAs($admin)->get(route('academic.index', ['student_search' => 'Lab Bahasa', 'room_period_id' => $this->period->id]))
             ->assertOk()

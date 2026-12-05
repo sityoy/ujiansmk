@@ -74,6 +74,7 @@ class StudentRosterPeriodTest extends TestCase
             'student_id' => $studentWrongSession->id, 'campus_id' => $campus->id,
             'attendance_date' => now()->toDateString(), 'method' => CheckinMethod::Manual,
             'status' => CheckinStatus::Verified, 'verified_at' => now(),
+            'latitude' => -6.2, 'longitude' => 106.8, 'accuracy_meters' => 5, 'distance_meters' => 0,
         ]);
         try {
             app(ExamAttemptService::class)->start($assignment, $checkin, str_repeat('a', 64), null, null);
