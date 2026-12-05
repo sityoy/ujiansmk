@@ -9,7 +9,7 @@ function element(extra = {}) {
         addEventListener(name, listener) { this.listeners[name] = listener; }, ...extra };
 }
 const settle = () => new Promise(resolve => setImmediate(resolve));
-function setup({ supported = true, denied = false, initiallyLocked = false, storage = new Map(), prepared = true, oldBrowser = false, memory = 8, fakeTimeouts = false, limit = 2 } = {}) {
+function setup({ supported = true, denied = false, initiallyLocked = false, storage = new Map(), prepared = true, oldBrowser = false, memory = 8, fakeTimeouts = false, native = false, limit = 2 } = {}) {
     let focused = true;
     const root = element({ dataset: { stateUrl: '/state', eventUrl: '/events', indexUrl: '/exams', attemptId: '1', locked: initiallyLocked ? '1' : '0', violationLimit: String(limit) } });
     const nodes = Object.fromEntries(['security-panel', 'security-title', 'security-message', 'security-network', 'security-continue', 'security-count'].map(id => [id, element()]));
@@ -33,7 +33,7 @@ function setup({ supported = true, denied = false, initiallyLocked = false, stor
         doc.fullscreenElement = doc.documentElement;
         doc.listeners.fullscreenchange();
     }, style: {}, dataset: {} };
-    const navigator = { deviceMemory: memory, hardwareConcurrency: 8, onLine: true };
+    const navigator = { userAgent: native ? 'Android SISMobile/1.4.0 SISExamNative/1' : 'Browser', deviceMemory: memory, hardwareConcurrency: 8, onLine: true };
     const page = { nodes, doc, win, navigator, posts: [], requests: [], fail: false, hang: false, storage, state: {
         status: 'in_progress', locked: initiallyLocked, enabled: true, violations: initiallyLocked ? limit : 0, limit,
         deadline: '2026-09-04T11:00:00Z', server_time: '2026-09-04T10:00:00Z',
@@ -80,6 +80,42 @@ function setup({ supported = true, denied = false, initiallyLocked = false, stor
     page.setFocus = value => { focused = value; };
     return page;
 }
+
+test('Android exam mode reports supported native events once through the CBT queue', async () => {
+    const page = setup({ native: true });
+    await page.enter();
+    assert.equal(page.doc.fullscreenElement, null);
+    assert.equal(page.win.examSecurity.isBlocked(), false);
+
+    page.win.examSecurity.reportNative('unknown');
+    page.win.examSecurity.pause();
+    page.win.examSecurity.reportNative('window_blur');
+    page.win.examSecurity.returnToExam();
+    assert.equal(page.posts.length, 0);
+
+    page.win.examSecurity.reportNative('system_gesture');
+    page.doc.hidden = true;
+    page.doc.listeners.visibilitychange();
+    await settle();
+    assert.equal(page.posts.length, 1);
+    assert.equal(page.posts[0].category, 'system_gesture');
+    assert.equal(page.state.violations, 1);
+
+    page.doc.hidden = false;
+    await page.enter();
+    page.win.examSecurity.reportNative('navigation_attempt');
+    await settle();
+    assert.equal(page.posts.length, 2);
+    assert.equal(page.state.locked, true);
+});
+
+test('the Android report entry point is inactive in a normal browser', async () => {
+    const page = setup();
+    await page.enter();
+    page.win.examSecurity.reportNative('navigation_attempt');
+    await settle();
+    assert.equal(page.posts.length, 0);
+});
 
 test('fullscreen and hidden signals from one departure are only sent once', async () => {
     const page = setup();

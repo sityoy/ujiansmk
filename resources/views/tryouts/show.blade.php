@@ -134,5 +134,5 @@
         updateTimer();
         setInterval(updateTimer, 1000);
     </script>
-    <script src="{{ asset('js/exam-security.js') }}?v=20261203-1" defer></script>
+    <script src="{{ asset('js/exam-security.js') }}?v=20261205-1" defer></script>
 @endsection

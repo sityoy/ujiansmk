@@ -27,7 +27,10 @@
     ];
     const fullscreenElement = () => document.fullscreenElement || document.webkitFullscreenElement || null;
     const fullscreenRequest = document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen;
-    const fullscreenSupported = typeof fullscreenRequest === 'function'
+    // SIS Mobile manages fullscreen in the Android window for native exam sessions.
+    const nativeExam = (navigator.userAgent || '').includes(' SISExamNative/1');
+    const nativeCategories = ['navigation_attempt', 'system_gesture', 'window_blur', 'viewport_change'];
+    const fullscreenSupported = !nativeExam && typeof fullscreenRequest === 'function'
         && (document.fullscreenEnabled !== false || document.webkitFullscreenEnabled === true);
     const viewportSnapshot = () => ({
         // Browser chrome, pinch zoom, and most mobile keyboards can change only the visual viewport.
@@ -302,6 +305,9 @@
     window.examSecurity = {
         isBlocked: () => locked || !accepted || hasPendingViolation(),
         check,
+        reportNative: category => {
+            if (nativeExam && nativeCategories.includes(category)) report(category);
+        },
         pause: () => { paused = true; armed = false; },
         returnToExam,
     };
@@ -426,7 +432,7 @@
         if (accepted && !window.examAutoSubmit) showCheckFailure();
     });
     window.addEventListener('online', () => scheduleCheck(true));
-    if (!fullscreenSupported && !locked) {
+    if (!nativeExam && !fullscreenSupported && !locked) {
         message.textContent += ' Browser ini tidak mendukung fullscreen; pengawasan perpindahan halaman tetap aktif.';
     }
     if (locked || queue.length) check();
