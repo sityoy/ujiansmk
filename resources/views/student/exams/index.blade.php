@@ -18,6 +18,8 @@
         </div>
     </section>
 
+    @include('student.exams.trials')
+
     <section class="mt-8 space-y-4" aria-labelledby="core-exam-schedule-title">
         <div>
             <h2 id="core-exam-schedule-title" class="text-xl font-semibold text-white">Jadwal Ujian Inti</h2>

@@ -561,17 +561,22 @@ class TrialExamController extends Controller
         return back()->with('status', 'Pelanggaran peserta uji coba direset. Waktu dan jawaban tetap berjalan.');
     }
 
-    public function toggle(TrialExam $trialExam): RedirectResponse
+    public function toggle(Request $request, TrialExam $trialExam): RedirectResponse
     {
-        DB::transaction(function () use ($trialExam): void {
+        $validated = $request->validate(['is_active' => ['sometimes', 'boolean']]);
+
+        DB::transaction(function () use ($trialExam, $validated): void {
             $bank = TrialQuestionBank::query()->lockForUpdate()->findOrFail($trialExam->trial_question_bank_id);
-            if ($bank->archived_at) {
+            $trialExam->refresh();
+            $active = (bool) ($validated['is_active'] ?? ! $trialExam->is_active);
+
+            if ($active && $bank->archived_at) {
                 throw ValidationException::withMessages(['bank' => 'Pulihkan bank soal dari bagian Dihapus sebelum mengaktifkan ujian.']);
             }
-            $trialExam->refresh();
-            $trialExam->update($trialExam->is_active
-                ? ['is_active' => false]
-                : ['is_active' => true, 'trial_location_id' => $this->requiredLocationId($trialExam->trial_location_id)]);
+
+            $trialExam->update($active
+                ? ['is_active' => true, 'trial_location_id' => $this->requiredLocationId($trialExam->trial_location_id)]
+                : ['is_active' => false]);
         });
 
         return back()->with('status', $trialExam->is_active ? 'Ujian uji coba diaktifkan.' : 'Ujian uji coba dinonaktifkan.');

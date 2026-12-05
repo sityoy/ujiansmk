@@ -85,7 +85,11 @@
                             <a href="{{ route('exam-flyers.trial', $trial) }}" target="_blank" rel="noopener" class="rounded-xl bg-emerald-400/10 px-3 py-2 text-xs font-semibold text-emerald-200">Cetak Flyer Simulasi</a>
                             @endunless
                             @if ($trial->questionBank->archived_at)<span class="text-xs text-amber-300">Bank dihapus · riwayat tersimpan</span>@else
-                            <form method="POST" action="{{ route('tryouts.toggle', $trial) }}">@csrf @method('PATCH')<button class="rounded-xl border border-white/10 px-3 py-2 text-xs text-cyan-200">{{ $trial->is_active ? 'Nonaktifkan' : 'Aktifkan' }}</button></form>
+                            <form method="POST" action="{{ route('tryouts.toggle', $trial) }}">
+                                @csrf @method('PATCH')
+                                <input type="hidden" name="is_active" value="{{ $trial->is_active ? 0 : 1 }}">
+                                <button type="submit" class="rounded-xl border border-white/10 px-3 py-2 text-xs text-cyan-200">{{ $trial->is_active ? 'Nonaktifkan' : 'Aktifkan' }}</button>
+                            </form>
                             @endif
                             <form method="POST" action="{{ route('tryouts.destroy', $trial) }}" onsubmit="return confirm('Hapus konfigurasi simulasi? Tautan ditutup. Absensi, jawaban, nilai, dan riwayat pelanggaran ikut dihapus permanen. Bank soal tetap tersimpan.')">
                                 @csrf @method('DELETE')

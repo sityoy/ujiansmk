@@ -12,6 +12,7 @@ use App\Models\ExamAssignment;
 use App\Models\ExamAttempt;
 use App\Models\ExamQuestion;
 use App\Models\Student;
+use App\Models\TrialExam;
 use App\Services\Attendance\AttendanceAvailability;
 use App\Services\Exams\ExamAttemptService;
 use App\Services\Exams\ExamSecurityService;
@@ -71,7 +72,15 @@ class StudentExamController extends Controller
                 fn (array $a, array $b) => $a['assignment']->examSession->starts_at <=> $b['assignment']->examSession->starts_at,
             ]);
 
-        return view('student.exams.index', compact('student', 'exams', 'checkin', 'today', 'scheduleDays', 'selectedDate', 'hasAssignedExams'));
+        $trialExams = TrialExam::query()
+            ->visibleToStudent($student)
+            ->with(['questionBank.subject', 'currentAttempts' => fn ($attempts) => $attempts
+                ->where('student_id', $student->id)
+                ->latest('id')])
+            ->orderBy('title')
+            ->get();
+
+        return view('student.exams.index', compact('student', 'exams', 'checkin', 'today', 'scheduleDays', 'selectedDate', 'hasAssignedExams', 'trialExams'));
     }
 
     private function portalState(ExamAssignment $assignment, ?DailyCheckin $checkin, ?string $attendanceReason, ExamAttemptService $attempts): string

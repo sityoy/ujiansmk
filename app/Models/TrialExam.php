@@ -63,6 +63,23 @@ class TrialExam extends Model
         return $this->attempts()->where('status', '!=', TrialAttempt::RESET_STATUS);
     }
 
+    public function scopeVisibleToStudent(Builder $query, Student $student): Builder
+    {
+        $now = now();
+
+        return $query->where('is_active', true)
+            ->whereHas('questionBank', fn (Builder $bank) => $bank
+                ->where('grade_level', $student->schoolClass->grade_level)
+                ->whereNull('archived_at')
+                ->has('questions'))
+            ->where(function (Builder $exams) use ($student, $now): void {
+                $exams->where(fn (Builder $available) => $available
+                    ->where(fn (Builder $window) => $window->whereNull('starts_at')->orWhere('starts_at', '<=', $now))
+                    ->where(fn (Builder $window) => $window->whereNull('ends_at')->orWhere('ends_at', '>=', $now)))
+                    ->orWhereHas('currentAttempts', fn (Builder $attempts) => $attempts->where('student_id', $student->id));
+            });
+    }
+
     public function scopeVisibleToMonitor(Builder $query, User $user): Builder
     {
         return $query->when($user->role === UserRole::Teacher, fn (Builder $query) => $query

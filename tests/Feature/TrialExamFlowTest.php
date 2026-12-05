@@ -1650,6 +1650,60 @@ class TrialExamFlowTest extends TestCase
         $this->assertTrue(app(TrialExamAttemptService::class)->deadline($second)->equalTo($second->started_at->copy()->addMinutes(20)));
     }
 
+    public function test_only_available_trial_exams_are_listed_for_students_even_with_attempt_history(): void
+    {
+        [$trial, $question] = $this->makeTrial();
+        $student = Student::query()->sole();
+        $committee = User::factory()->create(['role' => UserRole::Committee]);
+        $admin = User::factory()->create(['role' => UserRole::SuperAdmin]);
+        $page = route('student.exams.index');
+        $toggle = route('tryouts.toggle', $trial);
+        $entry = route('tryout.entry', $trial);
+
+        $this->actingAs($student->user)->get($page)->assertOk()
+            ->assertSee('Ujian Uji Coba')->assertSee($trial->title)->assertSee($entry);
+        $this->patch($toggle, ['is_active' => '0'])->assertForbidden();
+
+        $this->startTrial($trial, ['access_code' => $trial->access_code])->assertRedirect();
+        $attempt = $trial->currentAttempts()->sole();
+        app(TrialExamAttemptService::class)->submit($attempt, [$question->id => 'A']);
+        $this->get($page)->assertOk()->assertSee('Uji coba sudah diselesaikan');
+
+        $this->actingAs($committee)->patch($toggle, ['is_active' => '0'])->assertSessionHasNoErrors();
+        $this->patch($toggle, ['is_active' => '0'])->assertSessionHasNoErrors();
+        $this->assertFalse($trial->fresh()->is_active);
+        $this->actingAs($student->user)->get($page)->assertOk()
+            ->assertDontSee('Ujian Uji Coba')->assertDontSee($trial->title)->assertDontSee($entry);
+        $this->assertSame('submitted', $attempt->fresh()->status);
+
+        $this->actingAs($admin)->patch($toggle, ['is_active' => '1'])->assertSessionHasNoErrors();
+        $this->actingAs($student->user)->get($page)->assertOk()->assertSee('Uji coba sudah diselesaikan');
+    }
+
+    public function test_student_trial_section_is_hidden_without_an_eligible_scheduled_exam(): void
+    {
+        [$trial, $question] = $this->makeTrial();
+        $student = Student::query()->sole();
+        $page = route('student.exams.index');
+        $this->actingAs($student->user);
+
+        $trial->update(['starts_at' => now()->addHour()]);
+        $this->get($page)->assertOk()->assertDontSee('Ujian Uji Coba');
+
+        $trial->update(['starts_at' => now()]);
+        $trial->questionBank->update(['grade_level' => 11]);
+        $this->get($page)->assertOk()->assertDontSee('Ujian Uji Coba');
+
+        $trial->questionBank->update(['grade_level' => 10]);
+        $this->get($page)->assertOk()->assertSee($trial->title);
+
+        $question->delete();
+        $this->get($page)->assertOk()->assertDontSee('Ujian Uji Coba');
+
+        $trial->delete();
+        $this->get($page)->assertOk()->assertDontSee('Ujian Uji Coba');
+    }
+
     public function test_trial_restart_preserves_history_and_allows_fresh_attempt_after_finishing_or_locking(): void
     {
         [$trial, $question] = $this->makeTrial();
@@ -1658,7 +1712,7 @@ class TrialExamFlowTest extends TestCase
         $teacher = User::factory()->create(['role' => UserRole::Teacher]);
         $payload = ['access_code' => $trial->access_code];
         $this->actingAs($student->user)->get(route('student.exams.index'))->assertOk()
-            ->assertDontSee($trial->title)->assertDontSee(route('tryout.entry', $trial));
+            ->assertSee($trial->title)->assertSee(route('tryout.entry', $trial));
         $this->startTrial($trial, $payload)->assertRedirect();
         $first = $trial->currentAttempts()->sole();
         app(TrialExamAttemptService::class)->submit($first, [$question->id => 'A']);
@@ -1678,7 +1732,7 @@ class TrialExamFlowTest extends TestCase
             ->assertJsonPath('participants.'.$student->id.'.restart_url', null);
 
         $this->actingAs($student->user)->get(route('tryout.result', [$trial, $first]))->assertNotFound();
-        $this->get(route('student.exams.index'))->assertOk()->assertDontSee('Ujian Uji Coba');
+        $this->get(route('student.exams.index'))->assertOk()->assertSee('Buka ujian uji coba')->assertDontSee('Uji coba sudah diselesaikan');
         $this->startTrial($trial, $payload)->assertRedirect();
         $second = $trial->currentAttempts()->sole();
         $this->assertNotSame($first->id, $second->id);
