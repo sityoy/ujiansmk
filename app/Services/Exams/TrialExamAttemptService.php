@@ -112,7 +112,7 @@ class TrialExamAttemptService
                 throw ValidationException::withMessages(['security' => 'Ujian terkunci. Hubungi panitia untuk pemeriksaan.']);
             }
 
-            $questions = $attempt->questionQuery()->get();
+            $questions = $attempt->questionQuery()->get(['id', 'question_type', 'question_context_id', 'options', 'correct_answer']);
             $saved = $attempt->answers()->get()->keyBy('trial_question_id');
             $pgCount = 0;
             $correctAnswers = 0;

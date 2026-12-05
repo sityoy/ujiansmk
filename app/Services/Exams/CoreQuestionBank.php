@@ -74,17 +74,20 @@ class CoreQuestionBank
         }
     }
 
-    public function copyToNewAttempt(AssessmentSubject $component): void
+    public function copyToNewAttempt(AssessmentSubject $component): bool
     {
-        if ($component->questions->isNotEmpty()) {
-            return;
+        if ($component->questions()->exists()) {
+            return true;
         }
 
         $source = $this->findSource($component);
-        if ($source) {
-            $this->copy($source, $component);
-            $component->load('questions');
+        if (! $source || $source->questions->isEmpty()) {
+            return false;
         }
+
+        $this->copy($source, $component);
+
+        return true;
     }
 
     private function findSource(AssessmentSubject $component): ?AssessmentSubject

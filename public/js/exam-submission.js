@@ -52,6 +52,103 @@ document.addEventListener('click', event => {
     window.scrollTo(0, Math.max(0, top));
 });
 
+window.bindExamAutosave = ({ inputs, status, retryButton, remainingMs }) => {
+    const csrf = document.querySelector('meta[name="csrf-token"]').content;
+    const pending = new Map();
+    const lastSaved = new Map();
+    let saving = null;
+    let choiceTimer;
+    let textTimer;
+
+    const blocked = () => window.examAutoSubmit || window.examSecurity?.isBlocked();
+    const flushAnswers = () => {
+        clearTimeout(choiceTimer);
+        choiceTimer = undefined;
+        clearTimeout(textTimer);
+        if (saving) return saving;
+
+        saving = (async () => {
+            while (pending.size && !blocked()) {
+                const [url, answer] = pending.entries().next().value;
+                status.textContent = 'Menyimpan jawaban...';
+                const controller = typeof AbortController === 'function' ? new AbortController() : null;
+                let timeout;
+                const expired = new Promise((_, reject) => {
+                    timeout = setTimeout(() => {
+                        controller?.abort();
+                        reject(new Error('Koneksi terlalu lambat.'));
+                    }, 15000);
+                });
+
+                try {
+                    const request = fetch(url, {
+                        method: 'PUT',
+                        headers: {'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': csrf},
+                        body: JSON.stringify({answer}),
+                        ...(controller ? {signal: controller.signal} : {}),
+                    }).then(async response => ({response, result: await response.json().catch(() => ({}))}));
+                    const {response, result} = await Promise.race([request, expired]);
+                    if (result.errors?.security) window.examSecurity?.check();
+                    if (response.redirected) throw new Error('Sesi login berubah. Hubungi pengawas sebelum melanjutkan.');
+                    if (!response.ok || result.saved !== true) {
+                        throw new Error(result.message || 'Server belum mengonfirmasi penyimpanan.');
+                    }
+
+                    lastSaved.set(url, answer);
+                    if (pending.get(url) === answer) pending.delete(url);
+                    if (!pending.size) status.textContent = 'Tersimpan pukul ' + result.saved_at;
+                    status.classList.remove('text-rose-300');
+                    retryButton.hidden = true;
+                } catch (error) {
+                    status.textContent = error.message + ' Ada jawaban belum tersimpan. Tekan Coba simpan lagi.';
+                    status.classList.add('text-rose-300');
+                    retryButton.hidden = false;
+                    break;
+                } finally {
+                    clearTimeout(timeout);
+                }
+            }
+        })().finally(() => { saving = null; });
+
+        return saving;
+    };
+
+    const queueAnswer = (input, typing = false) => {
+        if (blocked()) return;
+        const answer = examAnswerValue(input);
+        const url = input.dataset.saveUrl;
+        if (answer === null || (!pending.has(url) && lastSaved.get(url) === answer)) return;
+
+        pending.set(url, answer);
+        if (remainingMs() <= 2000) {
+            flushAnswers();
+        } else if (typing) {
+            clearTimeout(textTimer);
+            textTimer = setTimeout(flushAnswers, 900);
+        } else if (choiceTimer === undefined) {
+            choiceTimer = setTimeout(flushAnswers, 180);
+        }
+    };
+
+    inputs.forEach(input => {
+        input.addEventListener('change', () => queueAnswer(input));
+        if (input.tagName === 'TEXTAREA') {
+            input.addEventListener('input', () => queueAnswer(input, true));
+        }
+    });
+    retryButton.addEventListener('click', flushAnswers);
+    window.addEventListener('online', flushAnswers);
+    window.addEventListener('examsecurity:ready', flushAnswers);
+    window.addEventListener('beforeunload', event => {
+        if (pending.size && !window.examAutoSubmit) {
+            event.preventDefault();
+            event.returnValue = '';
+        }
+    });
+
+    return { pending, flushAnswers };
+};
+
 window.bindExamSections = ({ sections, submitPanel, flushAnswers, pending, toolbar, answerSelector = '[data-save-url]' }) => {
     if (sections.length < 2) return;
 

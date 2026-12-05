@@ -53,7 +53,7 @@ class ExamAttemptService
         ?string $ipAddress,
         ?string $userAgent,
     ): ExamAttempt {
-        $assignment->loadMissing(['examSession', 'assessmentSubject.questions', 'assessmentSubject.assessmentPeriod']);
+        $assignment->loadMissing(['examSession', 'assessmentSubject.assessmentPeriod']);
         $session = $assignment->examSession;
         if ($session->assessment_subject_id !== $assignment->assessment_subject_id) {
             throw ValidationException::withMessages([
@@ -98,14 +98,12 @@ class ExamAttemptService
             throw ValidationException::withMessages(['attendance' => 'Absensi terverifikasi di lokasi ujian wajib dilakukan terlebih dahulu.']);
         }
 
-        $this->questionBanks->copyToNewAttempt($assignment->assessmentSubject);
-        if ($assignment->assessmentSubject->questions->isEmpty()) {
+        $component = $assignment->assessmentSubject;
+        if (! $this->questionBanks->copyToNewAttempt($component)) {
             throw ValidationException::withMessages(['exam' => 'Soal belum tersedia. Hubungi panitia ujian.']);
         }
-        if ($assignment->assessmentSubject->assessmentPeriod->type === AssessmentType::ATS
-            && $assignment->assessmentSubject->questions->contains(
-                fn (ExamQuestion $question): bool => $question->question_type === ExamQuestionType::MultipleChoice,
-            )) {
+        if ($component->assessmentPeriod->type === AssessmentType::ATS
+            && $component->questions()->where('question_type', ExamQuestionType::MultipleChoice->value)->exists()) {
             throw ValidationException::withMessages([
                 'exam' => 'Bank soal ATS masih memiliki pilihan ganda. ATS hanya boleh memakai isian singkat dan esai.',
             ]);
@@ -218,7 +216,7 @@ class ExamAttemptService
                 return $lockedAttempt;
             }
 
-            $lockedAttempt->load(['assignment.assessmentSubject.questions', 'answers']);
+            $lockedAttempt->load(['assignment.assessmentSubject.questions:id,assessment_subject_id,question_type,question_context_id,options,correct_answer,points', 'answers']);
             $questions = $lockedAttempt->assignment->assessmentSubject->questions;
             $answers = $lockedAttempt->answers->keyBy('exam_question_id');
             $requireValidResponses = $requireComplete && ! $this->isExpired($lockedAttempt);

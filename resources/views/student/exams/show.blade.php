@@ -101,9 +101,8 @@
         <x-exam-image-dialog />
     </fieldset>
 
-    <script src="{{ asset('js/exam-submission.js') }}?v=8"></script>
+    <script src="{{ asset('js/exam-submission.js') }}?v=9"></script>
     <script>
-        const csrf = document.querySelector('meta[name="csrf-token"]').content;
         // Base the countdown on server time, not the student's system clock.
         const remainingAtLoad = {{ max(0, $deadline->getTimestamp() - now()->getTimestamp()) * 1000 }};
         const loadedAt = performance.now();
@@ -112,82 +111,12 @@
         const submitForm = document.getElementById('submit-exam');
         const retryButton = document.getElementById('retry-save');
         const inputs = document.querySelectorAll('[data-save-url]');
-        const pending = new Map();
-        const lastSaved = new Map();
-        let saving = null;
+        const remainingMs = () => {
+            const clock = window.examServerClock;
+            return Math.max(0, clock ? clock.remainingMs - (performance.now() - clock.at) : remainingAtLoad - (performance.now() - loadedAt));
+        };
         window.examAutoSubmit = false;
-
-        const flushAnswers = () => {
-            if (saving) return saving;
-            saving = (async () => {
-                while (pending.size && !window.examAutoSubmit && !window.examSecurity?.isBlocked()) {
-                    const [url, answer] = pending.entries().next().value;
-                    status.textContent = `Menyimpan jawaban (${pending.size} tertunda)...`;
-                    const controller = typeof AbortController === 'function' ? new AbortController() : null;
-                    let timeout;
-                    const expired = new Promise((_, reject) => {
-                        timeout = setTimeout(() => { controller?.abort(); reject(new Error('Koneksi terlalu lambat.')); }, 15000);
-                    });
-                    try {
-                        const request = fetch(url, {
-                            method: 'PUT',
-                            headers: {'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': csrf},
-                            body: JSON.stringify({answer}),
-                            ...(controller ? {signal: controller.signal} : {}),
-                        }).then(async response => ({response, result: await response.json().catch(() => ({}))}));
-                        const {response, result} = await Promise.race([request, expired]);
-                        if (result.errors?.security) window.examSecurity?.check();
-                        if (response.redirected) throw new Error('Sesi login berubah. Hubungi pengawas sebelum melanjutkan.');
-                        if (!response.ok || result.saved !== true) {
-                            throw new Error(result.message || 'Server belum mengonfirmasi penyimpanan.');
-                        }
-                        lastSaved.set(url, answer);
-                        if (pending.get(url) === answer) pending.delete(url);
-                        status.textContent = `Tersimpan pukul ${result.saved_at}`;
-                        status.classList.remove('text-rose-300');
-                        retryButton.hidden = true;
-                    } catch (error) {
-                        status.textContent = `${error.name === 'AbortError' ? 'Koneksi terlalu lambat.' : error.message} ${pending.size} jawaban belum tersimpan. Klik coba simpan lagi.`;
-                        status.classList.add('text-rose-300');
-                        retryButton.hidden = false;
-                        break;
-                    } finally {
-                        clearTimeout(timeout);
-                    }
-                }
-            })().finally(() => { saving = null; });
-            return saving;
-        };
-
-        const queueAnswer = (input) => {
-            if (window.examSecurity?.isBlocked()) return;
-            const answer = examAnswerValue(input);
-            if (answer === null) return;
-            if (!pending.has(input.dataset.saveUrl) && lastSaved.get(input.dataset.saveUrl) === answer) return;
-            pending.set(input.dataset.saveUrl, answer);
-            flushAnswers();
-        };
-        const textTimers = new Map();
-        inputs.forEach((input) => {
-            input.addEventListener('change', () => queueAnswer(input));
-            if (input.tagName === 'TEXTAREA') {
-                input.addEventListener('input', () => {
-                    if (window.examSecurity?.isBlocked()) return;
-                    pending.set(input.dataset.saveUrl, input.value);
-                    clearTimeout(textTimers.get(input));
-                    textTimers.set(input, setTimeout(flushAnswers, 900));
-                });
-            }
-        });
-        retryButton.addEventListener('click', flushAnswers);
-        window.addEventListener('online', flushAnswers);
-        window.addEventListener('examsecurity:ready', flushAnswers);
-        window.addEventListener('beforeunload', (event) => {
-            if (pending.size && !window.examAutoSubmit) {
-                event.preventDefault();
-                event.returnValue = '';
-            }
-        });
+        const { pending, flushAnswers } = window.bindExamAutosave({ inputs, status: status, retryButton, remainingMs });
 
         window.bindExamSections({
             sections: [...document.querySelectorAll('[data-exam-section]')], submitPanel: submitForm, flushAnswers, pending,
@@ -196,8 +125,7 @@
         window.bindExamSubmission({ form: submitForm, inputs, flushAnswers, pending });
 
         const updateTimer = () => {
-            const clock = window.examServerClock;
-            const remaining = Math.max(0, clock ? clock.remainingMs - (performance.now() - clock.at) : remainingAtLoad - (performance.now() - loadedAt));
+            const remaining = remainingMs();
             const seconds = Math.floor(remaining / 1000);
             const hours = String(Math.floor(seconds / 3600)).padStart(2, '0');
             const minutes = String(Math.floor((seconds % 3600) / 60)).padStart(2, '0');
