@@ -193,8 +193,20 @@
                     class="rounded-xl border border-white/10 bg-slate-950/70 px-4 py-3 text-sm outline-none focus:border-emerald-400" />
                 <x-password-input name="password_confirmation" autocomplete="new-password" placeholder="Ulangi password" aria-label="Ulangi password"
                     class="rounded-xl border border-white/10 bg-slate-950/70 px-4 py-3 text-sm outline-none focus:border-emerald-400" />
+                <x-assessment-period-select :periods="$assessmentPeriods" :selected="old('assessment_period_id', $roomPeriod?->id)"
+                    label="Periode ujian siswa baru" empty-label="Ikuti jadwal kelas" class="sm:col-span-2" />
                 <p class="sm:col-span-2 text-xs leading-5 text-slate-500">Username memakai NISN jika tersedia, atau NIS. Password yang dikosongkan memakai NIS. Siswa dapat langsung login tanpa wajib mengganti password.</p>
                 <button class="sm:col-span-2 rounded-xl bg-emerald-400 px-4 py-3 text-sm font-semibold text-slate-950">Tambah siswa</button>
+            </form>
+            <form method="POST" action="{{ route('academic.students.enroll') }}" class="mt-6 grid gap-3 border-t border-white/10 pt-5 sm:grid-cols-2">
+                @csrf
+                <h3 class="font-semibold text-white sm:col-span-2">Daftarkan siswa yang sudah punya akun</h3>
+                <label class="block text-xs font-medium text-slate-400">NIS siswa
+                    <input name="participant_number" required value="{{ old('participant_number') }}"
+                        class="mt-2 w-full rounded-xl border border-white/10 bg-slate-950/70 px-4 py-3 text-sm">
+                </label>
+                <x-assessment-period-select :periods="$assessmentPeriods" :selected="old('assessment_period_id', $roomPeriod?->id)" :required="true" />
+                <button class="rounded-xl border border-emerald-400/30 px-4 py-3 text-sm font-semibold text-emerald-200 sm:col-span-2">Daftarkan ke periode</button>
             </form>
         </section>
     </div>
@@ -229,7 +241,7 @@
                 <form method="GET" action="{{ route('academic.students.export') }}" class="mt-5 grid max-w-3xl gap-3">
                     <x-assessment-period-select :periods="$assessmentPeriods"
                         :selected="$roomPeriod?->id ?? ($assessmentPeriods->count() === 1 ? $assessmentPeriods->first()->id : null)"
-                        label="Periode ruangan untuk ekspor" empty-label="Semua tahun ajaran (Ruangan kosong)" />
+                        label="Periode peserta untuk ekspor" empty-label="Semua siswa (ruangan kosong)" />
                     <label class="block text-xs font-medium text-slate-400">Status siswa untuk ekspor
                         <select name="student_status" class="mt-2 w-full rounded-xl border border-white/10 bg-slate-950/70 px-4 py-3 text-sm">
                             <option value="">Semua status</option>
@@ -237,7 +249,7 @@
                             <option value="inactive" @selected($studentStatus === 'inactive')>Nonaktif</option>
                         </select>
                     </label>
-                    <p class="text-xs leading-5 text-slate-400">Pilih periode untuk mengunduh siswa pada tahun ajaran tersebut beserta ruangannya. Untuk mengunduh siswa dari semua tahun ajaran, kolom Ruangan tersedia dan dibiarkan kosong.</p>
+                    <p class="text-xs leading-5 text-slate-400">Pilih periode untuk mengunduh peserta periode tersebut beserta kode periode dan ruangannya. Ekspor semua siswa mengosongkan kolom Ruangan.</p>
                     <div class="flex flex-wrap gap-3">
                         <button type="submit" class="rounded-xl border border-cyan-400/30 px-4 py-2.5 text-sm font-medium text-cyan-200 hover:bg-cyan-400/10">Ekspor data siswa (Excel)</button>
                         <a href="{{ route('academic.students.template') }}" class="rounded-xl border border-white/10 px-4 py-2.5 text-sm font-medium text-slate-200 hover:bg-white/5">Unduh template Excel</a>
@@ -247,7 +259,7 @@
 
             <form method="POST" action="{{ route('academic.students.import') }}" enctype="multipart/form-data" class="space-y-3">
                 @csrf
-                <x-assessment-period-select :periods="$assessmentPeriods" :selected="old('assessment_period_id', $roomPeriod?->id)" label="Periode ruangan untuk impor" />
+                <x-assessment-period-select :periods="$assessmentPeriods" :selected="old('assessment_period_id', $roomPeriod?->id)" label="Periode peserta untuk impor" empty-label="Ikuti jadwal kelas" />
                 <select name="school_class_id" class="w-full rounded-xl border border-white/10 bg-slate-950/70 px-4 py-3 text-sm">
                     <option value="">Otomatis dari kolom Kelas & Tahun Ajaran</option>
                     @foreach ($classOptions as $class)<option value="{{ $class->id }}">{{ $class->name }} · {{ $class->academicYear->name }}</option>@endforeach
@@ -255,7 +267,7 @@
                 <input type="file" name="spreadsheet" accept=".xlsx,.csv" required
                     class="block w-full rounded-xl border border-dashed border-white/15 bg-slate-950/50 px-4 py-3 text-sm text-slate-400 file:mr-3 file:rounded-lg file:border-0 file:bg-cyan-400 file:px-3 file:py-2 file:font-semibold file:text-slate-950">
                 <button class="w-full rounded-xl bg-cyan-400 px-4 py-3 text-sm font-semibold text-slate-950">Impor data siswa</button>
-                <p class="text-xs leading-5 text-slate-400">Pilih periode saat mengimpor isi kolom Ruangan atau file dengan Kode Periode. Pada file ekspor berperiode, Ruangan yang dikosongkan menghapus penempatan siswa pada periode tersebut. Saat memakai template, pilih periode untuk menerapkan penempatan, termasuk pengosongan ruangan.</p>
+                <p class="text-xs leading-5 text-slate-400">Pilih periode untuk mendaftarkan siswa dari file. Jika file memuat Kode Periode, kodenya harus sesuai dengan pilihan. Ruangan kosong pada ekspor berperiode menghapus penempatan ruangan untuk periode tersebut.</p>
                 <p class="text-xs text-slate-500">Format XLSX atau CSV. Maksimal 10 MB dan 2.000 siswa sekali impor. Biarkan pilihan kelas pada mode otomatis untuk membaca kelas dari file ekspor.</p>
                 <p class="text-xs leading-5 text-slate-400">Isi kolom <strong>Status</strong> dengan Aktif atau Nonaktif. Untuk siswa yang sudah terdaftar, kosongkan Status untuk mempertahankan statusnya. Kolom <strong>Alasan Nonaktif</strong> dapat diisi dengan keterangan yang dibaca siswa saat login.</p>
                 <p class="text-xs leading-5 text-cyan-200/80">Impor siswa baru dapat memerlukan beberapa menit karena sistem membuat dan mengenkripsi password setiap akun. Jangan menutup atau memuat ulang halaman selama proses berjalan.</p>
@@ -282,7 +294,7 @@
                 <x-assessment-period-select :periods="$assessmentPeriods" :selected="$roomPeriod?->id" name="room_period_id" label="Periode ujian" class="sm:col-span-2 xl:col-span-5" />
                 @if ($roomPeriod)
                     <p class="text-xs text-slate-400 sm:col-span-2 xl:col-span-5">
-                        Daftar menampilkan peserta yang ditugaskan pada periode {{ $roomPeriod->name }}.
+                        Daftar menampilkan peserta yang terdaftar atau ditugaskan pada periode {{ $roomPeriod->name }}.
                     </p>
                 @endif
                 <label class="text-xs font-medium text-slate-400">

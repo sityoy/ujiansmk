@@ -88,6 +88,53 @@ class StudentRosterPeriodTest extends TestCase
         $this->assertDatabaseCount('exam_attempts', 0);
     }
 
+    public function test_new_and_existing_students_can_register_for_one_period_without_leaking_to_another(): void
+    {
+        $this->withoutVite();
+        $this->actingAs(User::factory()->create(['role' => UserRole::SuperAdmin]));
+        $year = AcademicYear::create([
+            'name' => '2026/2027', 'starts_on' => '2026-07-01', 'ends_on' => '2027-06-30', 'is_active' => true,
+        ]);
+        $class = SchoolClass::create(['academic_year_id' => $year->id, 'name' => 'X-1', 'grade_level' => 10]);
+        $subject = Subject::create(['code' => 'INF', 'name' => 'Informatika', 'is_active' => true]);
+        $campus = Campus::create([
+            'name' => 'Sekolah', 'latitude' => -6.2, 'longitude' => 106.8,
+            'radius_meters' => 100, 'max_accuracy_meters' => 50, 'is_active' => true,
+        ]);
+        $teacher = User::factory()->create(['role' => UserRole::Teacher]);
+        $sessionA = $this->sessionForPeriod('A', $year, $class, $subject, $campus, $teacher);
+        $sessionB = $this->sessionForPeriod('B', $year, $class, $subject, $campus, $teacher);
+        $sessionB->update(['starts_at' => now()->addHours(3), 'ends_at' => now()->addHours(4)]);
+        $periodA = $sessionA->assessmentSubject->assessmentPeriod;
+        $periodB = $sessionB->assessmentSubject->assessmentPeriod;
+        $emptyPeriod = AssessmentPeriod::create([
+            'academic_year_id' => $year->id, 'code' => 'PERSIAPAN', 'name' => 'Persiapan',
+            'type' => AssessmentType::ASAS, 'semester' => Semester::Odd, 'status' => PeriodStatus::Published,
+            'starts_on' => '2026-11-01', 'ends_on' => '2026-11-30',
+        ]);
+
+        $this->post(route('academic.students.store'), [
+            'school_class_id' => $class->id, 'assessment_period_id' => $periodA->id,
+            'student_number' => '201', 'full_name' => 'Peserta Periode A',
+        ])->assertSessionHasNoErrors();
+        $student = Student::query()->where('student_number', '201')->firstOrFail();
+        $this->assertSame([$periodA->id], $student->examPeriods()->pluck('assessment_periods.id')->all());
+        $this->assertSame([$sessionA->id], $student->examAssignments()->pluck('exam_session_id')->all());
+        $this->post(route('scheduling.assign-class', [$sessionB->assessmentSubject, $sessionB]))
+            ->assertSessionHasNoErrors();
+        $this->assertSame([$sessionA->id], $student->examAssignments()->pluck('exam_session_id')->all());
+
+        $registration = ['participant_number' => '201', 'assessment_period_id' => $emptyPeriod->id];
+        $this->post(route('academic.students.enroll'), $registration)->assertSessionHasNoErrors();
+        $this->post(route('academic.students.enroll'), $registration)->assertSessionHasNoErrors();
+        $this->get(route('academic.index', ['room_period_id' => $emptyPeriod->id]))
+            ->assertOk()->assertViewHas('students', fn ($students): bool =>
+                $students->getCollection()->modelKeys() === [$student->id]);
+        $this->assertDatabaseCount('students', 1);
+        $this->assertDatabaseCount('exam_period_students', 2);
+        $this->assertSame([$sessionA->id], $student->examAssignments()->pluck('exam_session_id')->all());
+    }
+
     public function test_logout_signals_success_to_sis_mobile(): void
     {
         $this->actingAs(User::factory()->create(['role' => UserRole::SuperAdmin]))

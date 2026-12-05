@@ -667,10 +667,14 @@ class SchedulingController extends Controller
         $sessions->loadMissing('assessmentSubject');
         $byClass = $sessions->keyBy('assessmentSubject.school_class_id');
         $students = Student::query()->whereIn('school_class_id', $byClass->keys())
-            ->where('is_active', true)->orderBy('id')->lockForUpdate()->get();
+            ->where('is_active', true)->with('examPeriods:id')->orderBy('id')->lockForUpdate()->get();
         $count = 0;
         foreach ($students as $student) {
             $session = $byClass->get($student->school_class_id);
+            if (! $student->allowsExamPeriod($session->assessmentSubject->assessment_period_id)) {
+                continue;
+            }
+
             $assignment = $assignmentService->assign($student, $session->assessmentSubject, $session);
             $count += (int) $assignment->wasRecentlyCreated;
         }

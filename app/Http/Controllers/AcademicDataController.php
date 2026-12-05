@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers;
 
-use App\Enums\AssignmentStatus;
 use App\Enums\UserRole;
 use App\Models\AcademicYear;
 use App\Models\AssessmentPeriod;
@@ -51,13 +50,7 @@ class AcademicDataController extends Controller
         $studentQuery = Student::query()
             ->with(['schoolClass.academicYear', 'user'])
             ->with(['examRooms' => fn ($query) => $query->where('assessment_period_id', $roomPeriod?->id ?? 0)])
-            ->when($roomPeriod, fn ($query) => $query
-                ->whereHas('schoolClass', fn ($classes) => $classes->where('academic_year_id', $roomPeriod->academic_year_id))
-                ->whereHas('examAssignments', fn ($assignments) => $assignments
-                    ->where('status', '!=', AssignmentStatus::Cancelled)
-                    ->whereHas('assessmentSubject', fn ($subjects) => $subjects->where('assessment_period_id', $roomPeriod->id))
-                    ->whereHas('examSession', fn ($sessions) => $sessions
-                        ->whereColumn('exam_sessions.assessment_subject_id', 'exam_assignments.assessment_subject_id'))))
+            ->when($roomPeriod, fn ($query) => $query->participantsInPeriod($roomPeriod))
             ->when($studentSearch !== '', function ($query) use ($studentSearch, $roomPeriod): void {
                 $query->where(function ($searchQuery) use ($studentSearch, $roomPeriod): void {
                     $searchQuery
@@ -238,6 +231,7 @@ class AcademicDataController extends Controller
 
         $validated = $request->validate([
             'school_class_id' => ['required', 'exists:school_classes,id'],
+            'assessment_period_id' => ['nullable', 'integer', 'exists:assessment_periods,id'],
             'student_number' => ['required', 'string', 'max:50', 'unique:students,student_number'],
             'nisn' => ['nullable', 'digits:10', 'unique:students,nisn'],
             'full_name' => ['required', 'string', 'max:255'],
@@ -264,7 +258,11 @@ class AcademicDataController extends Controller
             return back()->withErrors(['card_uid' => 'UID kartu sudah digunakan siswa lain.'])->withInput();
         }
 
-        DB::transaction(function () use ($validated, $examRoster): void {
+        $period = $request->filled('assessment_period_id')
+            ? AssessmentPeriod::findOrFail($validated['assessment_period_id'])
+            : null;
+
+        DB::transaction(function () use ($validated, $examRoster, $period): void {
             $username = $validated['nisn'] ?: trim($validated['student_number']);
             $user = new User([
                 'name' => $validated['full_name'],
@@ -285,10 +283,33 @@ class AcademicDataController extends Controller
                 'card_uid_hash' => $validated['card_uid'] ? hash('sha256', $validated['card_uid']) : null,
                 'is_active' => true,
             ]);
-            $examRoster->sync(collect([$student]));
+            $examRoster->sync(collect([$student]), $period);
         }, 3);
 
+        if ($period) {
+            return redirect()->to(route('academic.index', ['room_period_id' => $period->id]).'#student-list')
+                ->with('status', 'Siswa berhasil ditambahkan ke periode '.$period->name.'.');
+        }
+
         return back()->with('status', 'Data siswa berhasil ditambahkan.');
+    }
+
+    public function enrollStudent(Request $request, ExamStudentRoster $examRoster): RedirectResponse
+    {
+        $validated = $request->validate([
+            'participant_number' => ['required', 'string', 'max:50', 'exists:students,student_number'],
+            'assessment_period_id' => ['required', 'integer', 'exists:assessment_periods,id'],
+        ]);
+        $period = AssessmentPeriod::findOrFail($validated['assessment_period_id']);
+
+        DB::transaction(function () use ($validated, $period, $examRoster): void {
+            $student = Student::query()->where('student_number', $validated['participant_number'])
+                ->lockForUpdate()->firstOrFail();
+            $examRoster->sync(collect([$student]), $period);
+        }, 3);
+
+        return redirect()->to(route('academic.index', ['room_period_id' => $period->id]).'#student-list')
+            ->with('status', 'Siswa terdaftar pada periode '.$period->name.'.');
     }
 
     public function updateStudentRoom(Request $request, Student $student, StudentExamRoomService $rooms, StudentRosterRevision $roster): RedirectResponse

@@ -220,10 +220,19 @@ class StudentSpreadsheetTest extends TestCase
         $service = app(StudentSpreadsheetService::class);
         $student = Student::firstOrFail();
         $student->examRooms()->create(['assessment_period_id' => $otherPeriod->id, 'room_name' => 'Ruang Lain']);
+        $this->post(route('academic.students.import'), [
+            'school_class_id' => $class->id,
+            'assessment_period_id' => $otherPeriod->id,
+            'spreadsheet' => UploadedFile::fake()->createWithContent('peserta-b.csv', "NIS,Nama Lengkap\n002,Siswa Periode Lain"),
+        ])->assertSessionHasNoErrors();
+        $this->assertTrue($student->examPeriods()->whereKey($period->id)->exists());
+        $this->assertFalse($student->examPeriods()->whereKey($otherPeriod->id)->exists());
         $response = $this->get(route('academic.students.export', ['assessment_period_id' => $period->id]))->assertOk();
         $path = $response->baseResponse->getFile()->getPathname();
         try {
             $rows = $service->read(new UploadedFile($path, 'export.xlsx', null, null, true));
+            $this->assertCount(1, $rows);
+            $this->assertSame('001', $rows[0]['nis']);
             $this->assertSame('Lab Bahasa', $rows[0]['ruangan']);
             $this->assertSame($period->code, $rows[0]['kode_periode']);
             $this->assertArrayNotHasKey('password', $rows[0]);
@@ -237,8 +246,9 @@ class StudentSpreadsheetTest extends TestCase
                 'spreadsheet' => new UploadedFile($path, 'export.xlsx', null, null, true),
                 'assessment_period_id' => $period->id,
             ])->assertSessionHasNoErrors();
-            $this->assertDatabaseHas('student_exam_rooms', ['student_id' => Student::firstOrFail()->id, 'assessment_period_id' => $period->id, 'room_name' => 'Lab Bahasa']);
-            $this->assertDatabaseCount('students', 1);
+            $this->assertDatabaseHas('student_exam_rooms', ['student_id' => $student->id, 'assessment_period_id' => $period->id, 'room_name' => 'Lab Bahasa']);
+            $this->assertDatabaseCount('students', 2);
+            $this->assertDatabaseCount('exam_period_students', 2);
         } finally {
             if (is_file($path)) {
                 unlink($path);

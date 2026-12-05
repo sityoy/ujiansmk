@@ -21,6 +21,12 @@ class ExamAssignmentService
         ExamSession $session,
     ): ExamAssignment {
         $this->assertMatchingSubject($assessmentSubject, $session);
+        if (! $student->allowsExamPeriod($assessmentSubject->assessment_period_id)) {
+            throw ValidationException::withMessages([
+                'assessment_period_id' => 'Siswa belum terdaftar pada periode ujian ini.',
+            ]);
+        }
+
         $this->assertNoStudentConflict($student, $session, $assessmentSubject->id);
 
         return ExamAssignment::query()->firstOrCreate(

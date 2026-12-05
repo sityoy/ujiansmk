@@ -139,6 +139,7 @@ Route::middleware(['auth', 'active'])->group(function (): void {
             Route::delete('/classes/{schoolClass}', [AcademicDataController::class, 'destroyClass'])->name('classes.destroy');
 
             Route::post('/students', [AcademicDataController::class, 'storeStudent'])->name('students.store');
+            Route::post('/students/enroll', [AcademicDataController::class, 'enrollStudent'])->name('students.enroll');
             Route::get('/students/template', [StudentSpreadsheetController::class, 'template'])->name('students.template');
             Route::get('/students/export', [StudentSpreadsheetController::class, 'export'])->name('students.export');
             Route::post('/students/import', [StudentSpreadsheetController::class, 'import'])->name('students.import');

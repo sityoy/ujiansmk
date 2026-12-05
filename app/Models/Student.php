@@ -2,8 +2,10 @@
 
 namespace App\Models;
 
+use App\Enums\AssignmentStatus;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -17,7 +19,7 @@ class Student extends Model
 {
     protected function casts(): array
     {
-        return ['is_active' => 'boolean'];
+        return ['is_active' => 'boolean', 'exam_period_restricted' => 'boolean'];
     }
 
     public const INACTIVE_NOTICE = 'Status siswa Anda nonaktif. Hubungi panitia atau tata usaha sekolah.';
@@ -59,6 +61,29 @@ class Student extends Model
     public function schoolClass(): BelongsTo
     {
         return $this->belongsTo(SchoolClass::class);
+    }
+
+    public function examPeriods(): BelongsToMany
+    {
+        return $this->belongsToMany(AssessmentPeriod::class, 'exam_period_students');
+    }
+
+    public function allowsExamPeriod(int $periodId): bool
+    {
+        return ! $this->exam_period_restricted || $this->examPeriods->contains('id', $periodId);
+    }
+
+    public function scopeParticipantsInPeriod(Builder $query, AssessmentPeriod $period): Builder
+    {
+        return $query->whereHas('schoolClass', fn (Builder $classes) => $classes
+            ->where('academic_year_id', $period->academic_year_id))
+            ->where(fn (Builder $students) => $students
+                ->whereHas('examPeriods', fn (Builder $periods) => $periods->whereKey($period->id))
+                ->orWhereHas('examAssignments', fn (Builder $assignments) => $assignments
+                    ->where('status', '!=', AssignmentStatus::Cancelled)
+                    ->whereHas('assessmentSubject', fn (Builder $subjects) => $subjects->where('assessment_period_id', $period->id))
+                    ->whereHas('examSession', fn (Builder $sessions) => $sessions
+                        ->whereColumn('exam_sessions.assessment_subject_id', 'exam_assignments.assessment_subject_id'))));
     }
 
     public function examAssignments(): HasMany

@@ -45,14 +45,16 @@ class StudentSpreadsheetController extends Controller
             ->when($status, fn ($query) => $query->where('is_active', $status === 'active'))
             ->when($period, fn ($query) => $query
                 ->with(['examRooms' => fn ($rooms) => $rooms->where('assessment_period_id', $period->id)])
-                ->whereHas('schoolClass', fn ($classes) => $classes->where('academic_year_id', $period->academic_year_id)))
+                ->participantsInPeriod($period))
             ->orderBy('full_name')
             ->get();
+
+        $filePrefix = $period ? 'data-siswa-'.Str::slug($period->code) : 'data-siswa';
 
         return response()
             ->download(
                 $spreadsheet->createExport($students, $period?->code),
-                'data-siswa-'.now()->format('Y-m-d-His').'.xlsx',
+                $filePrefix.'-'.now()->format('Y-m-d-His').'.xlsx',
                 ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
             )
             ->deleteFileAfterSend(true);
@@ -100,7 +102,7 @@ class StudentSpreadsheetController extends Controller
 
         $period = filled($validated['assessment_period_id'] ?? null) ? AssessmentPeriod::findOrFail($validated['assessment_period_id']) : null;
         if (! $period && collect($rows)->contains(fn ($row) => filled($row['ruangan'] ?? null) || filled($row['kode_periode'] ?? null))) {
-            return back()->withErrors(['assessment_period_id' => 'Pilih periode ujian untuk mengimpor penempatan ruangan.']);
+            return back()->withErrors(['assessment_period_id' => 'Pilih periode ujian untuk mengimpor file dengan Kode Periode atau Ruangan.']);
         }
 
         $defaultSchoolClass = filled($validated['school_class_id'] ?? null)
@@ -307,11 +309,17 @@ class StudentSpreadsheetController extends Controller
                 $imported->push($student);
             }
             foreach ($imported->chunk(100) as $chunk) {
-                $examRoster->sync($chunk);
+                $examRoster->sync($chunk, $period);
             }
         }, $revision);
 
-        return back()->with('status', count($preparedRows).' data siswa berhasil diimpor atau diperbarui.');
+        $message = count($preparedRows).' data siswa berhasil diimpor atau diperbarui.';
+        if ($period) {
+            return redirect()->to(route('academic.index', ['room_period_id' => $period->id]).'#student-list')
+                ->with('status', count($preparedRows).' siswa terdaftar pada periode '.$period->name.'.');
+        }
+
+        return back()->with('status', $message);
     }
 
     private function isActive(string $status): bool
