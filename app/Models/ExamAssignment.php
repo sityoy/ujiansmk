@@ -62,7 +62,15 @@ class ExamAssignment extends Model
 
     public function scopeAwaitingRequiredMakeup(Builder $query): Builder
     {
-        return $query->awaitingMakeup()->whereDoesntHave('attemptResets');
+        return $query->awaitingMakeup()->withoutArchivedAttempts();
+    }
+
+    public function scopeWithoutArchivedAttempts(Builder $query): Builder
+    {
+        return $query->whereDoesntHave('attemptResets')->whereNotExists(fn ($history) => $history
+            ->selectRaw('1')->from('exam_attempt_resets')->whereNull('exam_attempt_resets.exam_assignment_id')
+            ->whereColumn('exam_attempt_resets.snapshot->deleted_schedule->student_id', 'exam_assignments.student_id')
+            ->whereColumn('exam_attempt_resets.snapshot->deleted_schedule->assessment_subject_id', 'exam_assignments.assessment_subject_id'));
     }
 
     public function scopeVisibleInRoster(Builder $query): Builder

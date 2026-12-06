@@ -113,6 +113,24 @@
                         </form>
                     @endif
                 </div>
+                @if ($session->kind->value === 'makeup' && auth()->user()->role === \App\Enums\UserRole::SuperAdmin)
+                    <details class="mt-3 rounded-xl border border-rose-400/30 p-3 text-sm">
+                        <summary class="cursor-pointer font-semibold text-rose-200">Hapus paksa jadwal Susulan</summary>
+                        <p class="mt-2 text-xs text-slate-300">Jadwal seluruh rombel dalam grup ini akan dihapus. Percobaan lama diarsipkan. Peserta dikembalikan ke sesi reguler asal jika masih tersedia.</p>
+                        <form method="POST" action="{{ route('scheduling.sessions.force-destroy', $session) }}" class="mt-3 grid gap-3"
+                            onsubmit="return confirm('Hapus paksa jadwal Susulan untuk seluruh rombel dalam grup ini?')">
+                            @csrf @method('DELETE')
+                            <label class="grid gap-1 text-xs text-slate-300">Alasan penghapusan
+                                <textarea name="reason" rows="2" required minlength="5" maxlength="500" class="rounded-lg border border-white/10 bg-slate-950 px-3 py-2"></textarea>
+                            </label>
+                            <label class="flex items-start gap-2 text-xs text-slate-300">
+                                <input type="checkbox" name="confirm_delete" value="1" required class="mt-0.5 accent-rose-400">
+                                Saya konfirmasi penghapusan jadwal Susulan ini.
+                            </label>
+                            <button type="submit" class="justify-self-start rounded-lg bg-rose-400 px-3 py-2 text-xs font-semibold text-slate-950">Hapus paksa</button>
+                        </form>
+                    </details>
+                @endif
                 @if ($unresetCount > 0)
                     <p class="mt-3 text-xs leading-5 text-amber-200">{{ $unresetCount }} peserta masih memiliki percobaan ujian. Buka <strong>Lihat peserta</strong> pada rombel terkait, lalu pilih <strong>Reset dan ulang pada peserta ini</strong> untuk setiap peserta tersebut sebelum menghapus jadwal.</p>
                 @elseif ($hasMakeup)

@@ -246,6 +246,64 @@ class StudentRosterPeriodTest extends TestCase
         $this->assertSame(4, $source->assessmentSubject->assignments()->count());
     }
 
+    public function test_student_periods_can_be_replaced_without_losing_exam_history(): void
+    {
+        $this->withoutVite();
+        $this->actingAs(User::factory()->create(['role' => UserRole::SuperAdmin]));
+        $year = AcademicYear::create([
+            'name' => '2026/2027', 'starts_on' => '2026-07-01', 'ends_on' => '2027-06-30', 'is_active' => true,
+        ]);
+        $class = SchoolClass::create(['academic_year_id' => $year->id, 'name' => 'X-1', 'grade_level' => 10]);
+        $subject = Subject::create(['code' => 'INF', 'name' => 'Informatika', 'is_active' => true]);
+        $campus = Campus::create([
+            'name' => 'Sekolah', 'latitude' => -6.2, 'longitude' => 106.8,
+            'radius_meters' => 100, 'max_accuracy_meters' => 50, 'is_active' => true,
+        ]);
+        $teacher = User::factory()->create(['role' => UserRole::Teacher]);
+        $sessionA = $this->sessionForPeriod('A', $year, $class, $subject, $campus, $teacher);
+        $sessionB = $this->sessionForPeriod('B', $year, $class, $subject, $campus, $teacher);
+        $sessionB->update(['starts_at' => now()->addHours(3), 'ends_at' => now()->addHours(4)]);
+        $periodA = $sessionA->assessmentSubject->assessmentPeriod;
+        $periodB = $sessionB->assessmentSubject->assessmentPeriod;
+        $option = $sessionA->assessmentSubject->replicate()->fill([
+            'subject_id' => Subject::create(['code' => 'BIO', 'name' => 'Biologi', 'is_active' => true])->id,
+        ]);
+        $option->save();
+        $unusedSession = $sessionA->replicate()->fill(['assessment_subject_id' => $option->id]);
+        $unusedSession->save();
+        $student = $this->student($class, '313', 'Peserta Edit Periode');
+        $unused = $this->assign($student, $unusedSession);
+        $worked = $this->assign($student, $sessionA);
+        $attempt = $worked->attempt()->create([
+            'status' => AttemptStatus::InProgress, 'started_at' => now(), 'device_session_hash' => str_repeat('a', 64),
+        ]);
+
+        $this->get(route('academic.students.periods.edit', $student))->assertOk()
+            ->assertSee('Edit periode ujian siswa')
+            ->assertViewHas('registeredPeriodIds', [$periodA->id]);
+        $update = route('academic.students.periods.update', $student);
+        $input = ['apply_periods' => '1', 'assessment_period_ids' => [$periodB->id]];
+        $this->patch($update, $input)->assertSessionHasErrors('assessment_period_ids');
+        $this->assertModelExists($unused);
+
+        $attempt->update(['status' => AttemptStatus::Submitted, 'score' => 83, 'submitted_at' => now()]);
+        $worked->update(['status' => AssignmentStatus::Completed]);
+        $this->patch($update, $input)->assertSessionHasNoErrors();
+        $this->assertSame([$periodB->id], $student->examPeriods()->pluck('assessment_periods.id')->all());
+        $this->assertModelMissing($unused);
+        $this->assertSame('83.00', $attempt->fresh()->score);
+        $this->assertSame($sessionB->id, $student->examAssignments()->whereKeyNot($worked->id)->sole()->exam_session_id);
+        $this->get(route('academic.index', ['room_period_id' => $periodA->id]))->assertOk()
+            ->assertViewHas('students', fn ($students) => $students->total() === 0);
+        $this->get(route('academic.index', ['room_period_id' => $periodB->id]))->assertOk()
+            ->assertViewHas('students', fn ($students) => $students->getCollection()->modelKeys() === [$student->id]);
+
+        $this->patch($update, ['apply_periods' => '1'])->assertSessionHasNoErrors();
+        $this->assertTrue($student->fresh()->exam_period_restricted);
+        $this->assertFalse($student->examPeriods()->exists());
+        $this->assertSame([$worked->id], $student->examAssignments()->pluck('id')->all());
+    }
+
     public function test_logout_signals_success_to_sis_mobile(): void
     {
         $this->actingAs(User::factory()->create(['role' => UserRole::SuperAdmin]))

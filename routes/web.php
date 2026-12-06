@@ -140,6 +140,8 @@ Route::middleware(['auth', 'active'])->group(function (): void {
 
             Route::post('/students', [AcademicDataController::class, 'storeStudent'])->name('students.store');
             Route::post('/students/enroll', [AcademicDataController::class, 'enrollStudent'])->name('students.enroll');
+            Route::get('/students/{student}/periods', [AcademicDataController::class, 'editStudentPeriods'])->name('students.periods.edit');
+            Route::patch('/students/{student}/periods', [AcademicDataController::class, 'updateStudentPeriods'])->name('students.periods.update');
             Route::get('/students/template', [StudentSpreadsheetController::class, 'template'])->name('students.template');
             Route::get('/students/export', [StudentSpreadsheetController::class, 'export'])->name('students.export');
             Route::post('/students/import', [StudentSpreadsheetController::class, 'import'])->name('students.import');
@@ -183,6 +185,8 @@ Route::middleware(['auth', 'active'])->group(function (): void {
             Route::post('/sessions', [SchedulingController::class, 'storeSession'])->name('sessions.store');
             Route::patch('/sessions/{examSession}', [SchedulingController::class, 'updateSession'])->name('sessions.update');
             Route::delete('/sessions/{examSession}', [SchedulingController::class, 'destroySession'])->name('sessions.destroy');
+            Route::delete('/sessions/{examSession}/force', [SchedulingController::class, 'forceDestroyMakeup'])
+                ->middleware('role:super_admin')->name('sessions.force-destroy');
             Route::post('/components/{assessmentSubject}/sessions/{examSession}/assign-class', [SchedulingController::class, 'assignClass'])
                 ->name('assign-class');
             Route::post('/makeup/move', [SchedulingController::class, 'moveToMakeup'])->name('makeup.move');

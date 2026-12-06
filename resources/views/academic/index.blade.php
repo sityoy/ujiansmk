@@ -467,6 +467,7 @@
                             </td>
                             <td data-label="Aksi" class="px-5 py-4">
                                 <div class="flex flex-wrap items-start justify-end gap-3">
+                                    <a href="{{ route('academic.students.periods.edit', $student) }}" class="text-xs font-semibold text-cyan-300">Edit periode</a>
                                     @if ($student->is_active)
                                         <details class="min-w-28 text-left">
                                             <summary class="cursor-pointer text-xs font-semibold text-amber-200">Nonaktifkan</summary>

@@ -61,6 +61,10 @@ class ExamAttemptService
             ]);
         }
 
+        if (! $assignment->student()->allowedInExamPeriod($assignment->assessmentSubject->assessment_period_id)->exists()) {
+            throw ValidationException::withMessages(['exam' => 'Siswa belum terdaftar pada periode ujian ini.']);
+        }
+
         $existing = $assignment->attempt;
 
         if ($existing) {

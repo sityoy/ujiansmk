@@ -3,8 +3,11 @@
 namespace App\Services\Exams;
 
 use App\Enums\AssignmentStatus;
+use App\Enums\AttemptStatus;
+use App\Enums\SessionStatus;
 use App\Models\AssessmentPeriod;
 use App\Models\ExamAssignment;
+use App\Models\ExamAttempt;
 use App\Models\ExamSession;
 use App\Models\Student;
 use Illuminate\Database\Eloquent\Builder;
@@ -16,6 +19,37 @@ use Illuminate\Validation\ValidationException;
 class ExamStudentRoster
 {
     public function __construct(private readonly ExamAssignmentService $assignments) {}
+
+    public function replacePeriods(Student $student, array $periodIds): void
+    {
+        DB::transaction(function () use ($student, $periodIds): void {
+            $student = Student::query()->with('schoolClass')->lockForUpdate()->findOrFail($student->id);
+            $periods = AssessmentPeriod::query()->whereKey($periodIds)
+                ->where('academic_year_id', $student->schoolClass->academic_year_id)->orderBy('id')->lockForUpdate()->get(['id']);
+            if ($periods->count() !== count($periodIds)) {
+                throw ValidationException::withMessages([
+                    'assessment_period_ids' => 'Pilih periode ujian dari tahun ajaran kelas siswa.',
+                ]);
+            }
+
+            $removed = $student->examAssignments()
+                ->whereHas('assessmentSubject', fn (Builder $subject) => $subject->whereNotIn('assessment_period_id', $periodIds));
+            $removedIds = (clone $removed)->orderBy('id')->lockForUpdate()->pluck('id');
+            if (ExamAttempt::query()->whereIn('exam_assignment_id', $removedIds)->where('status', AttemptStatus::InProgress)
+                ->whereHas('assignment.examSession', fn (Builder $session) => $session
+                    ->where('status', '!=', SessionStatus::Closed)->where('ends_at', '>', now()))
+                ->exists()) {
+                throw ValidationException::withMessages([
+                    'assessment_period_ids' => 'Siswa masih mengerjakan ujian pada periode yang akan dilepas. Tunggu hingga pengerjaan berakhir.',
+                ]);
+            }
+
+            $student->examPeriods()->sync($periods->modelKeys());
+            $student->forceFill(['exam_period_restricted' => true])->save();
+            $removed->awaitingRequiredMakeup()->delete();
+            $this->sync(collect([$student]));
+        }, 3);
+    }
 
     /** @param Collection<int, Student> $students The caller holds the student rows in a transaction. */
     public function sync(Collection $students, ?AssessmentPeriod $period = null): void

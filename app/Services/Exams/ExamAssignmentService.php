@@ -68,7 +68,8 @@ class ExamAssignmentService
                 ]);
             }
 
-            if ($makeupSession->makeup_mode === MakeupMode::Required && $lockedAssignment->attemptResets()->exists()) {
+            if ($makeupSession->makeup_mode === MakeupMode::Required
+                && ExamAssignment::query()->whereKey($lockedAssignment->id)->withoutArchivedAttempts()->doesntExist()) {
                 throw ValidationException::withMessages([
                     'assignment' => 'Wajib Susulan hanya untuk peserta yang belum pernah mulai. Gunakan Susulan Khusus untuk peserta dengan riwayat percobaan.',
                 ]);

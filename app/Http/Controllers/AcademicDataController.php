@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\AssignmentStatus;
 use App\Enums\UserRole;
 use App\Models\AcademicYear;
 use App\Models\AssessmentPeriod;
@@ -310,6 +311,40 @@ class AcademicDataController extends Controller
 
         return redirect()->to(route('academic.index', ['room_period_id' => $period->id]).'#student-list')
             ->with('status', 'Siswa terdaftar pada periode '.$period->name.'.');
+    }
+
+    public function editStudentPeriods(Student $student): View
+    {
+        $student->load('schoolClass.academicYear');
+        $periods = AssessmentPeriod::query()->where('academic_year_id', $student->schoolClass->academic_year_id)
+            ->orderByDesc('starts_on')->orderByDesc('id')->get();
+        $registered = $student->examPeriods()->pluck('assessment_periods.id');
+        if (! $student->exam_period_restricted) {
+            $registered = $registered->merge($student->examAssignments()->matchesSessionComponent()
+                ->join('assessment_subjects', 'assessment_subjects.id', '=', 'exam_assignments.assessment_subject_id')
+                ->where('exam_assignments.status', '!=', AssignmentStatus::Cancelled)
+                ->distinct()->pluck('assessment_subjects.assessment_period_id'));
+        }
+
+        return view('academic.student-periods', [
+            'student' => $student,
+            'periods' => $periods,
+            'registeredPeriodIds' => $registered->intersect($periods->modelKeys())->unique()->values()->all(),
+        ]);
+    }
+
+    public function updateStudentPeriods(Request $request, Student $student, ExamStudentRoster $examRoster): RedirectResponse
+    {
+        $data = $request->validate([
+            'apply_periods' => ['accepted'],
+            'assessment_period_ids' => ['sometimes', 'array', 'list'],
+            'assessment_period_ids.*' => ['required', 'integer', 'distinct', 'exists:assessment_periods,id'],
+        ]);
+        $periodIds = $data['assessment_period_ids'] ?? [];
+        $examRoster->replacePeriods($student, $periodIds);
+
+        return redirect()->to(route('academic.index', ['student_class' => $student->school_class_id]).'#student-list')
+            ->with('status', 'Periode ujian '.$student->full_name.' berhasil diperbarui.');
     }
 
     public function updateStudentRoom(Request $request, Student $student, StudentExamRoomService $rooms, StudentRosterRevision $roster): RedirectResponse

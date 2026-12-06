@@ -24,6 +24,7 @@ use App\Services\Exams\CoreQuestionBank;
 use App\Services\Exams\ExamAssignmentService;
 use App\Services\Exams\ExamAttemptResetService;
 use App\Services\Exams\ExamSessionService;
+use App\Services\Exams\MakeupScheduleDeletion;
 use App\Services\Exams\PeriodMakeupScheduler;
 use App\Support\ExamSessionFilters;
 use App\Support\TablePagination;
@@ -751,6 +752,23 @@ class SchedulingController extends Controller
                 'mode' => $settings['makeup_mode'],
                 'message' => $message,
             ]);
+    }
+
+    public function forceDestroyMakeup(Request $request, ExamSession $examSession, MakeupScheduleDeletion $deletion): RedirectResponse
+    {
+        $data = $request->validate([
+            'reason' => ['required', 'string', 'min:5', 'max:500'],
+            'confirm_delete' => ['accepted'],
+        ], [
+            'reason.required' => 'Isi alasan penghapusan jadwal susulan.',
+            'confirm_delete.accepted' => 'Centang konfirmasi sebelum menghapus jadwal.',
+        ]);
+
+        return $this->deleteSafely(
+            fn () => $deletion->forceDelete($examSession, $request->user(), $data['reason']),
+            'Jadwal Susulan dihapus. Percobaan lama tersimpan di arsip.',
+            'Jadwal Susulan belum dapat dihapus karena masih terkait dengan data lain.',
+        );
     }
 
     public function destroySession(ExamSession $examSession, ExamAttemptResetService $resets): RedirectResponse

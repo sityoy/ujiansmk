@@ -79,6 +79,25 @@ class ExamAttemptResetService
         $assignment->update(['status' => AssignmentStatus::Scheduled]);
     }
 
+    public function archiveForForcedMakeupDeletion(
+        ExamAssignment $assignment,
+        ExamAttempt $attempt,
+        ExamSession $session,
+        User $actor,
+        string $reason,
+    ): void {
+        $this->archive($assignment, $attempt, $actor, 'Jadwal susulan dihapus paksa. '.$reason, [
+            'deleted_schedule' => [
+                'assignment_id' => $assignment->id,
+                'student_id' => $assignment->student_id,
+                'assessment_subject_id' => $assignment->assessment_subject_id,
+                'session_id' => $session->id,
+                'starts_at' => $session->starts_at->toIso8601String(),
+                'ends_at' => $session->ends_at->toIso8601String(),
+            ],
+        ]);
+    }
+
     private function archive(ExamAssignment $assignment, ExamAttempt $attempt, User $actor, string $reason, array $context): void
     {
         $attempt->load(['answers', 'securityIncidents']);

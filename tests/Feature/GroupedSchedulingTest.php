@@ -1541,6 +1541,110 @@ class GroupedSchedulingTest extends TestCase
         $this->assertSame(4, ExamSession::query()->where('kind', SessionKind::Makeup)->count());
     }
 
+    public function test_super_admin_can_force_delete_makeup_group_with_audit_after_participants_finish(): void
+    {
+        [$components, $campus] = $this->makeComponents();
+        $this->post(route('scheduling.sessions.store'), $this->scheduleData($components[0], $campus))
+            ->assertSessionHasNoErrors();
+        $regular = $components->take(3)->map(fn ($component) => $component->examSessions()->sole());
+        $makeupGroup = (string) \Illuminate\Support\Str::uuid();
+        $makeup = $regular->map(function (ExamSession $source) use ($makeupGroup): ExamSession {
+            $session = $source->replicate()->fill([
+                'kind' => SessionKind::Makeup, 'source_session_id' => $source->id,
+                'schedule_group_id' => $makeupGroup,
+                'starts_at' => '2026-11-12 08:00:00', 'ends_at' => '2026-11-12 09:15:00',
+            ]);
+            $session->save();
+            $source->assignments()->update(['exam_session_id' => $session->id]);
+
+            return $session;
+        });
+        $finished = $makeup[0]->assignments()->sole();
+        $working = $makeup[1]->assignments()->sole();
+        $absent = $makeup[2]->assignments()->sole();
+        $finished->update(['status' => AssignmentStatus::Completed]);
+        $old = $finished->attempt()->create([
+            'status' => AttemptStatus::Submitted, 'started_at' => '2026-11-12 08:01:00',
+            'submitted_at' => '2026-11-12 08:20:00', 'score' => 84, 'device_session_hash' => str_repeat('a', 64),
+        ]);
+        $question = $components[0]->questions()->create([
+            'question_type' => ExamQuestionType::Essay, 'question_text' => 'Ceritakan pengalaman.',
+            'position' => 1, 'points' => 10,
+        ]);
+        $old->answers()->create(['exam_question_id' => $question->id, 'answer' => 'Jawaban yang disimpan']);
+        $working->update(['status' => AssignmentStatus::Started]);
+        $working->attempt()->create([
+            'status' => AttemptStatus::InProgress, 'started_at' => '2026-11-12 08:00:00', 'device_session_hash' => str_repeat('b', 64),
+        ]);
+        $route = route('scheduling.sessions.force-destroy', $makeup[0]);
+        $input = ['confirm_delete' => '1', 'reason' => 'Susulan dijadwalkan kembali oleh panitia'];
+        $admin = auth()->user();
+        $this->actingAs(User::factory()->create(['role' => UserRole::Committee]))->delete($route, $input)->assertForbidden();
+        $this->actingAs($admin)->delete(route('scheduling.sessions.force-destroy', $regular[0]), $input)
+            ->assertSessionHasErrors('session');
+        $this->delete($route, ['reason' => $input['reason']])->assertSessionHasErrors('confirm_delete');
+        $this->travelTo(now()->addDay()->setTime(8, 30));
+        $this->delete($route, $input)->assertSessionHasErrors('session');
+        $this->assertSame(3, ExamSession::query()->where('schedule_group_id', $makeupGroup)->count());
+        $this->assertDatabaseCount('exam_attempt_resets', 0);
+
+        $this->travelTo(now()->setTime(10, 0));
+        $this->delete($route, $input)->assertSessionHasNoErrors();
+        $this->assertSame(0, ExamSession::query()->where('schedule_group_id', $makeupGroup)->count());
+        $this->assertSame($regular[0]->id, $finished->fresh()->exam_session_id);
+        $this->assertSame($regular[1]->id, $working->fresh()->exam_session_id);
+        $this->assertSame($regular[2]->id, $absent->fresh()->exam_session_id);
+        $this->assertSame(AssignmentStatus::Absent, $absent->fresh()->status);
+        $this->assertSame([$absent->id], ExamAssignment::query()->awaitingRequiredMakeup()->pluck('id')->all());
+        $snapshot = $finished->attemptResets()->sole()->snapshot;
+        $this->assertSame('84.00', $snapshot['score']);
+        $this->assertSame('Jawaban yang disimpan', $snapshot['answers'][0]['answer']);
+        $this->assertSame($makeup[0]->id, $snapshot['deleted_schedule']['session_id']);
+    }
+
+    public function test_force_deleted_unlinked_makeup_keeps_detached_history_out_of_required_makeup(): void
+    {
+        [$components, $campus] = $this->makeComponents();
+        $component = $components[4];
+        $student = Student::query()->where('school_class_id', $component->school_class_id)->sole();
+        $session = ExamSession::create([
+            'assessment_subject_id' => $component->id, 'campus_id' => $campus->id,
+            'kind' => SessionKind::Makeup, 'status' => SessionStatus::Closed,
+            'starts_at' => '2026-11-10 08:00:00', 'ends_at' => '2026-11-10 09:15:00', 'duration_minutes' => 75,
+        ]);
+        $assignment = $session->assignments()->create([
+            'assessment_subject_id' => $component->id, 'student_id' => $student->id,
+            'status' => AssignmentStatus::Completed, 'assigned_at' => $session->starts_at,
+        ]);
+        $attempt = $assignment->attempt()->create([
+            'status' => AttemptStatus::Submitted, 'score' => 80,
+            'started_at' => $session->starts_at, 'submitted_at' => $session->ends_at,
+            'device_session_hash' => str_repeat('c', 64),
+        ]);
+        $this->delete(route('scheduling.sessions.force-destroy', $session), [
+            'confirm_delete' => '1', 'reason' => 'Penataan jadwal susulan lama',
+        ])->assertSessionHasNoErrors();
+        $this->assertModelMissing($session);
+        $this->assertModelMissing($assignment);
+        $reset = \App\Models\ExamAttemptReset::query()->where('original_attempt_id', $attempt->id)->sole();
+        $this->assertNull($reset->exam_assignment_id);
+        $this->assertSame($student->id, $reset->snapshot['deleted_schedule']['student_id']);
+
+        $this->post(route('scheduling.sessions.store'), $this->scheduleData($component, $campus))->assertSessionHasNoErrors();
+        $assignedAgain = $component->assignments()->sole();
+        $this->assertFalse(ExamAssignment::query()->whereKey($assignedAgain->id)->awaitingRequiredMakeup()->exists());
+
+        $student->examPeriods()->attach($component->assessment_period_id);
+        $assignedAgain->delete();
+        $this->travelTo(now()->setTime(10, 0));
+        $this->post(route('scheduling.periods.makeup', $component->assessmentPeriod), [
+            'campus_id' => $campus->id, 'makeup_mode' => 'required',
+            'makeup_starts_on' => '2026-11-12', 'makeup_ends_on' => '2026-11-12',
+            'makeup_start_time' => '08:00', 'makeup_end_time' => '10:00', 'makeup_status' => 'published',
+        ])->assertSessionHasNoErrors();
+        $this->assertFalse($component->assignments()->exists());
+    }
+
     private function scheduleData(AssessmentSubject $component, Campus $campus): array
     {
         return [

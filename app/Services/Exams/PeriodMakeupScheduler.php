@@ -9,6 +9,7 @@ use App\Enums\SessionStatus;
 use App\Models\AssessmentPeriod;
 use App\Models\Campus;
 use App\Models\ExamAssignment;
+use App\Models\ExamAttemptReset;
 use App\Models\ExamSession;
 use App\Models\SchoolClass;
 use App\Models\Student;
@@ -101,7 +102,7 @@ class PeriodMakeupScheduler
                         ->orWhere(fn (Builder $pending) => $pending->whereIn('exam_session_id', $pendingIds)->tap($pendingAssignments))))
                 ->when($retake, fn (Builder $query) => $query->with('attempt:id,exam_assignment_id'))
                 ->orderBy('id')->lockForUpdate()->get()->groupBy('exam_session_id');
-            foreach ($this->missingAssignments($period, $components, $sources) as $sourceId => $missing) {
+            foreach ($this->missingAssignments($period, $components, $sources, $retake) as $sourceId => $missing) {
                 $rosters->put($sourceId, $rosters->get($sourceId, collect())->concat($missing));
             }
 
@@ -226,8 +227,12 @@ class PeriodMakeupScheduler
         }, 3);
     }
 
-    private function missingAssignments(AssessmentPeriod $period, Collection $components, Collection $sources): Collection
-    {
+    private function missingAssignments(
+        AssessmentPeriod $period,
+        Collection $components,
+        Collection $sources,
+        bool $retake,
+    ): Collection {
         $regular = $sources->where('kind', SessionKind::Regular)->sortByDesc('starts_at')->unique('assessment_subject_id');
         if ($regular->isEmpty()) {
             return collect();
@@ -242,11 +247,20 @@ class PeriodMakeupScheduler
                 ->select(['id', 'student_id', 'assessment_subject_id'])])
             ->orderBy('id')->lockForUpdate()->get()->groupBy('school_class_id');
 
-        return $regular->mapWithKeys(function (ExamSession $source) use ($components, $students): array {
+        $detached = $retake ? collect() : ExamAttemptReset::query()->whereNull('exam_assignment_id')
+            ->whereIn('snapshot->deleted_schedule->assessment_subject_id', $componentIds)
+            ->withCasts(['deleted_schedule' => 'array'])->get(['snapshot->deleted_schedule as deleted_schedule'])
+            ->mapToGroups(fn (ExamAttemptReset $reset) => [
+                $reset->deleted_schedule['assessment_subject_id'] => (int) ($reset->deleted_schedule['student_id'] ?? 0),
+            ]);
+
+        return $regular->mapWithKeys(function (ExamSession $source) use ($components, $students, $detached): array {
             $componentId = $source->assessment_subject_id;
             $classId = $components[$componentId]->school_class_id;
+            $previousStudents = $detached->get($componentId, collect());
             $missing = $students->get($classId, collect())
-                ->reject(fn (Student $student) => $student->examAssignments->contains('assessment_subject_id', $componentId))
+                ->reject(fn (Student $student) => $previousStudents->contains($student->id)
+                    || $student->examAssignments->contains('assessment_subject_id', $componentId))
                 ->map(fn (Student $student) => new ExamAssignment([
                     'student_id' => $student->id,
                     'assessment_subject_id' => $componentId,
