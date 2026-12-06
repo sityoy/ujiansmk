@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Enums\AssessmentType;
 use App\Enums\AssignmentStatus;
 use App\Enums\AttemptStatus;
+use App\Enums\ExamQuestionType;
 use App\Enums\MakeupMode;
 use App\Enums\PeriodStatus;
 use App\Enums\Semester;
@@ -28,6 +29,45 @@ use Tests\TestCase;
 class SchedulingManagementTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_adding_existing_component_reopens_it_without_a_schedule_and_preserves_data(): void
+    {
+        $this->withoutVite();
+        $admin = User::factory()->create(['role' => UserRole::SuperAdmin, 'is_active' => true]);
+        $teacher = User::factory()->create(['role' => UserRole::Teacher, 'is_active' => true]);
+        $otherTeacher = User::factory()->create(['role' => UserRole::Teacher, 'is_active' => true]);
+        [$component, $regular, $makeup] = $this->makeSchedule();
+        $component->update(['teacher_user_id' => $teacher->id]);
+        $question = $component->questions()->create([
+            'question_type' => ExamQuestionType::Essay,
+            'question_text' => 'Soal yang sudah tersimpan',
+            'position' => 1,
+            'points' => 10,
+        ]);
+        $makeup->delete();
+        $regular->delete();
+
+        $existingComponentUrl = route('scheduling.index', [
+            'session_period_id' => $component->assessment_period_id,
+            'session_subject_id' => $component->subject_id,
+            'session_class_id' => $component->school_class_id,
+            'component_id' => $component->id,
+        ]);
+
+        $this->actingAs($admin)->post(route('scheduling.components.store'), [
+            'assessment_period_id' => $component->assessment_period_id,
+            'subject_id' => $component->subject_id,
+            'school_class_id' => $component->school_class_id,
+            'teacher_user_id' => $otherTeacher->id,
+        ])->assertRedirect($existingComponentUrl.'#komponen-'.$component->id);
+
+        $this->assertDatabaseCount('assessment_subjects', 1);
+        $this->assertEquals($teacher->id, $component->fresh()->teacher_user_id);
+        $this->assertNotNull($component->questions()->find($question->id));
+        $this->get($existingComponentUrl)->assertOk()
+            ->assertSee('Mapel dan kelas ini sudah terdaftar.')
+            ->assertSee('id="komponen-'.$component->id.'"', false);
+    }
 
     public function test_regular_assignment_is_idempotent_and_moves_to_makeup_without_duplication(): void
     {

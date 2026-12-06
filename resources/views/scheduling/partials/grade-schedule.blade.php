@@ -1,5 +1,6 @@
 @php
     $members = $group->scheduledClasses;
+    $opensComponent = $members->contains('id', request()->integer('component_id'));
     $allSessions = $members->flatMap(fn ($member) => $member->examSessions)->sortBy('starts_at');
     $schedules = $allSessions->groupBy(fn ($session) => $session->schedule_group_id ?? 'class-'.$session->id);
     $sourceSchedules = $schedules->filter(fn ($sessions) => $sessions->first()->kind->value === 'regular');
@@ -8,7 +9,7 @@
         $schedules = $schedules->filter(fn ($sessions) => $sessions->contains(fn ($session) => $matchingSessions->has($session->id)));
     }
 @endphp
-<details class="rounded-3xl border border-white/10 bg-white/[0.035]" @if($allSessions->contains('id', $editingSessionId)) open @endif>
+<details class="rounded-3xl border border-white/10 bg-white/[0.035]" @if($opensComponent || $allSessions->contains('id', $editingSessionId)) open @endif>
     <summary class="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3 p-5">
         <div>
             <p class="font-semibold text-white">{{ $group->subject->name }} · Kelas {{ $group->grade_level }}</p>
@@ -145,11 +146,11 @@
             <p class="text-sm text-slate-400">Belum ada jadwal pada bagian ini.</p>
         @endif
 
-        <details class="rounded-2xl border border-violet-400/20 p-4">
+        <details class="rounded-2xl border border-violet-400/20 p-4" @if($opensComponent) open @endif>
             <summary class="cursor-pointer text-sm font-semibold text-violet-300">Bank soal dan guru per rombel</summary>
             <div class="mt-4 space-y-4">
                 @foreach ($members as $component)
-                    <section class="rounded-xl border border-white/10 p-4">
+                    <section id="komponen-{{ $component->id }}" class="scroll-mt-24 rounded-xl border border-white/10 p-4">
                         @include('scheduling.partials.component-settings')
                     </section>
                 @endforeach

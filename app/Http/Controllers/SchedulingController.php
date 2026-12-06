@@ -210,22 +210,39 @@ class SchedulingController extends Controller
                     ->where('role', UserRole::Teacher->value)
                     ->where('is_active', true)),
             ],
-            'school_class_id' => [
-                'required',
-                'exists:school_classes,id',
-                Rule::unique('assessment_subjects')->where(fn ($query) => $query
-                    ->where('assessment_period_id', $request->integer('assessment_period_id'))
-                    ->where('subject_id', $request->integer('subject_id'))),
-            ],
+            'school_class_id' => ['required', 'exists:school_classes,id'],
         ]);
 
         $this->assertComponentAcademicYear($validated);
 
-        DB::transaction(function () use ($validated): void {
+        $component = DB::transaction(function () use ($validated): AssessmentSubject {
             AssessmentPeriod::query()->lockForUpdate()->findOrFail($validated['assessment_period_id']);
-            $component = AssessmentSubject::create($validated);
-            $this->synchronizeQuestionBank($component);
-        });
+            $component = AssessmentSubject::query()->firstOrCreate([
+                'assessment_period_id' => $validated['assessment_period_id'],
+                'subject_id' => $validated['subject_id'],
+                'school_class_id' => $validated['school_class_id'],
+            ], [
+                'teacher_user_id' => $validated['teacher_user_id'] ?? null,
+            ]);
+
+            if ($component->wasRecentlyCreated) {
+                $this->synchronizeQuestionBank($component);
+            }
+
+            return $component;
+        }, 3);
+
+        if (! $component->wasRecentlyCreated) {
+            $url = route('scheduling.index', [
+                'session_period_id' => $component->assessment_period_id,
+                'session_subject_id' => $component->subject_id,
+                'session_class_id' => $component->school_class_id,
+                'component_id' => $component->id,
+            ]);
+
+            return redirect()->to($url.'#komponen-'.$component->id)
+                ->with('status', 'Mapel dan kelas ini sudah terdaftar. Gunakan komponen ini untuk mengatur jadwal atau guru pengoreksi.');
+        }
 
         return back()->with('status', 'Mapel dan kelas berhasil dimasukkan ke periode asesmen.');
     }
