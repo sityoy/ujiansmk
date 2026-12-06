@@ -42,9 +42,13 @@ class ExamAssignment extends Model
         return $this->belongsTo(AssessmentSubject::class);
     }
 
-    public function scopeForActiveStudents(Builder $query): Builder
+    public function scopeForActiveStudents(Builder $query, ?int $periodId = null): Builder
     {
-        return $query->whereHas('student', fn (Builder $students) => $students->where('is_active', true));
+        return $query->whereHas('student', fn (Builder $students) => $students->where('is_active', true)
+            ->when($periodId !== null, fn (Builder $students) => $students->where(
+                fn (Builder $enrollment) => $enrollment->where('exam_period_restricted', false)
+                    ->orWhereHas('examPeriods', fn (Builder $periods) => $periods->whereKey($periodId)),
+            )));
     }
 
     public function scopeAwaitingMakeup(Builder $query): Builder

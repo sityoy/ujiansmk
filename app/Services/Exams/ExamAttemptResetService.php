@@ -66,8 +66,9 @@ class ExamAttemptResetService
     public function archiveForSubjectMakeup(ExamAssignment $assignment, ExamSession $source, ExamSession $target, User $actor): void
     {
         $attempt = $assignment->attempt()->lockForUpdate()->firstOrFail();
-        if (! in_array($attempt->status, [AttemptStatus::Submitted, AttemptStatus::Terminated], true)) {
-            throw ValidationException::withMessages(['include_completed' => 'Status percobaan peserta berubah. Muat ulang halaman sebelum menjadwalkan ujian ulang.'])
+        if ($attempt->status === AttemptStatus::InProgress
+            && $source->status !== SessionStatus::Closed && now()->lt($source->ends_at)) {
+            throw ValidationException::withMessages(['makeup_subject_ids' => 'Sesi asal masih berjalan. Tunggu hingga sesi berakhir sebelum menjadwalkan ulang peserta ini.'])
                 ->errorBag('periodMakeup');
         }
 

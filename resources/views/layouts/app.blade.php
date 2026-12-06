@@ -137,19 +137,19 @@
 
         <main class="app-main min-w-0">
             <header class="sticky top-0 z-30 border-b border-white/10 bg-slate-950/90 px-4 py-3 backdrop-blur md:px-8">
-                <div class="flex items-center justify-between gap-3">
+                <div class="app-header-bar flex items-center justify-between gap-3">
                     <div class="flex min-w-0 items-center gap-3">
                         <button type="button" data-sidebar-toggle class="grid size-11 shrink-0 place-items-center rounded-xl border border-white/10 bg-white/5 text-slate-300 transition hover:border-cyan-400/40 hover:text-cyan-300" aria-label="Buka atau tutup menu" aria-expanded="false">
                             <svg class="size-5" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                                 <path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
                             </svg>
                         </button>
-                        <div class="min-w-0">
+                        <div class="app-header-heading min-w-0">
                             <p class="truncate text-xs font-medium uppercase tracking-[0.2em] text-cyan-300">@yield('eyebrow', 'Sistem Ujian')</p>
                             <h1 class="mt-1 truncate text-lg font-semibold text-white md:text-xl">@yield('heading', 'Dashboard')</h1>
                         </div>
                     </div>
-                    <div class="flex shrink-0 items-center gap-2 md:gap-3">
+                    <div class="app-header-actions flex shrink-0 items-center gap-2 md:gap-3">
                         <x-theme-picker />
                         <div class="hidden text-right sm:block">
                             <p class="max-w-40 truncate text-sm font-medium text-white">{{ auth()->user()->name }}</p>
@@ -168,7 +168,7 @@
                 </div>
             </header>
 
-            <div class="px-4 py-6 md:px-8 md:py-9">
+            <div class="app-content px-4 py-6 md:px-8 md:py-9">
                 @if (session('status'))
                     <div class="mb-6 rounded-2xl border border-emerald-400/20 bg-emerald-400/10 px-4 py-3 text-sm text-emerald-200">
                         {{ session('status') }}

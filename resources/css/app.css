@@ -958,3 +958,60 @@ html[data-theme='light'] .data-grid > thead > tr > th { color: #1e293b; }
     min-width: 7.5rem;
     overflow-wrap: normal;
 }
+
+/* Shared mobile layout for schedules, rosters, and reports. */
+@media (max-width: 767px) {
+    .app-content :where(.grid, .flex) > :where(section, article, div, form, fieldset, label) {
+        min-inline-size: 0;
+    }
+
+    .app-content :where(select, textarea, input:not([type='checkbox'], [type='radio'], [type='hidden'], [type='range'])) {
+        min-inline-size: 0;
+        max-inline-size: 100%;
+        font-size: 1rem;
+    }
+
+    .app-content :where(.overflow-x-auto, .overflow-x-scroll, .overflow-auto, .app-table-scroll) {
+        max-inline-size: 100%;
+    }
+}
+
+.app-table-scroll {
+    overflow-x: auto;
+    outline-offset: 3px;
+}
+
+.app-table-scroll:focus-visible {
+    outline: 2px solid #0891b2;
+}
+
+@media (max-width: 639px) {
+    .app-main > header {
+        padding-inline: clamp(0.5rem, 3vw, 1rem);
+    }
+
+    .app-header-bar {
+        gap: 0.5rem;
+    }
+
+    .app-header-heading :is(p, h1) {
+        overflow-wrap: anywhere;
+        text-overflow: clip;
+        white-space: normal;
+    }
+
+    .app-header-heading p {
+        font-size: 0.6875rem;
+        letter-spacing: 0.1em;
+    }
+
+    .app-header-actions :is([data-theme-toggle], form button) {
+        min-block-size: 2.75rem;
+    }
+}
+
+@media (max-width: 399px) {
+    .app-content {
+        padding-inline: 0.75rem;
+    }
+}

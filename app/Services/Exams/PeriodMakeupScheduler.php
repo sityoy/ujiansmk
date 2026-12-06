@@ -3,7 +3,6 @@
 namespace App\Services\Exams;
 
 use App\Enums\AssignmentStatus;
-use App\Enums\AttemptStatus;
 use App\Enums\MakeupMode;
 use App\Enums\SessionKind;
 use App\Enums\SessionStatus;
@@ -33,12 +32,8 @@ class PeriodMakeupScheduler
             $subjectIds = $settings['makeup_subject_ids'] ?? [];
             $mode = MakeupMode::from($settings['makeup_mode']);
             $retake = $mode === MakeupMode::Subject;
-            $eligibleAssignments = fn (Builder $assignments) => $assignments->forActiveStudents()
-                ->when($retake, fn (Builder $eligible) => $eligible
-                    ->where('status', '!=', AssignmentStatus::Cancelled)
-                    ->where(fn (Builder $attempts) => $attempts->whereDoesntHave('attempt')
-                        ->orWhereHas('attempt', fn (Builder $attempt) => $attempt
-                            ->whereIn('status', [AttemptStatus::Submitted, AttemptStatus::Terminated]))),
+            $eligibleAssignments = fn (Builder $assignments) => $assignments->forActiveStudents($period->id)
+                ->when($retake, fn (Builder $eligible) => $eligible->where('status', '!=', AssignmentStatus::Cancelled),
                     fn (Builder $eligible) => $eligible->awaitingRequiredMakeup());
             $endedSources = fn (Builder $sessions) => $sessions
                 ->unless($retake, fn (Builder $sessions) => $sessions
@@ -155,6 +150,13 @@ class PeriodMakeupScheduler
                         continue;
                     }
 
+                    if ($retake && $this->overlappingSessions(
+                        $target->starts_at->toImmutable(), $target->ends_at->toImmutable(),
+                        $roster->pluck('student_id'), [$source->id, $target->id],
+                    )->orderBy('id')->lockForUpdate()->first(['id'])) {
+                        continue;
+                    }
+
                     if ($target->makeup_mode === null) {
                         $target->update(['makeup_mode' => $mode]);
                     }
@@ -169,7 +171,9 @@ class PeriodMakeupScheduler
                 $studentIds = $group->flatMap(fn (ExamSession $source) => $rosters[$source->id]->pluck('student_id'))->unique();
                 $minutes = $duration($group->first());
                 $availableFrom = max($now, $group->map($sourceEnd)->max())->ceilMinute();
-                $startsAt = $this->findStart($firstStart, $lastEnd, $availableFrom, $minutes, $studentIds, $group->modelKeys());
+                $startsAt = $this->findStart(
+                    $firstStart, $lastEnd, $availableFrom, $minutes, $studentIds, $group->modelKeys(), allowOverlap: ! $retake,
+                );
                 if ($startsAt === null) {
                     continue;
                 }
@@ -203,7 +207,7 @@ class PeriodMakeupScheduler
 
     private function alreadyScheduled(AssessmentPeriod $period, array $subjectIds, CarbonImmutable $now): Collection
     {
-        return ExamAssignment::query()->forActiveStudents()
+        return ExamAssignment::query()->forActiveStudents($period->id)
             ->join('assessment_subjects', 'assessment_subjects.id', '=', 'exam_assignments.assessment_subject_id')
             ->where('assessment_subjects.assessment_period_id', $period->id)
             ->whereIn('assessment_subjects.subject_id', $subjectIds)
@@ -223,6 +227,7 @@ class PeriodMakeupScheduler
         int $minutes,
         Collection $studentIds,
         array $sourceIds,
+        bool $allowOverlap,
     ): ?CarbonImmutable {
         $opens = $firstStart->toTimeString();
         $closes = $lastEnd->toTimeString();
@@ -234,11 +239,7 @@ class PeriodMakeupScheduler
             return null;
         }
 
-        $busy = ExamSession::query()->whereNotIn('id', $sourceIds)
-            ->where('starts_at', '<', $lastEnd)->where('ends_at', '>', $earliest)
-            ->where('status', '!=', SessionStatus::Closed)
-            ->whereHas('assignments', fn (Builder $assignments) => $assignments
-                ->whereIn('student_id', $studentIds)->whereIn('status', [AssignmentStatus::Scheduled, AssignmentStatus::Started]))
+        $busy = $this->overlappingSessions($earliest, $lastEnd, $studentIds, $sourceIds)
             ->orderBy('id')->lockForUpdate()->get(['starts_at', 'ends_at'])->sortBy('starts_at');
 
         // Prefer separate windows for the same student when the selected range has room.
@@ -246,7 +247,7 @@ class PeriodMakeupScheduler
         for ($day = $earliest->startOfDay(); $day->lte($lastEnd); $day = $day->addDay()) {
             $start = max($earliest, $day->setTimeFromTimeString($opens));
             $end = $day->setTimeFromTimeString($closes);
-            if ($fallback === null && $start->addMinutes($minutes)->lte($end)) {
+            if ($allowOverlap && $fallback === null && $start->addMinutes($minutes)->lte($end)) {
                 $fallback = $start;
             }
             foreach ($busy as $session) {
@@ -264,6 +265,19 @@ class PeriodMakeupScheduler
         }
 
         return $fallback;
+    }
+
+    private function overlappingSessions(
+        CarbonImmutable $start,
+        CarbonImmutable $end,
+        Collection $studentIds,
+        array $ignoredSessions,
+    ): Builder {
+        return ExamSession::query()->whereNotIn('id', $ignoredSessions)
+            ->where('starts_at', '<', $end)->where('ends_at', '>', $start)
+            ->where('status', '!=', SessionStatus::Closed)
+            ->whereHas('assignments', fn (Builder $assignments) => $assignments
+                ->whereIn('student_id', $studentIds)->whereIn('status', [AssignmentStatus::Scheduled, AssignmentStatus::Started]));
     }
 
     private function place(ExamSession $source, ExamSession $target, Collection $roster, User $actor, bool $retake): int

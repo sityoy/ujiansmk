@@ -65,10 +65,37 @@ const initializeSidebar = () => {
     updateToggleState();
 };
 
-if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', initializeSidebar);
-} else {
+const initializeMobileTables = () => {
+    const mobile = window.matchMedia('(max-width: 767px)');
+    const wrapTables = () => {
+        if (!mobile.matches) return;
+
+        document.querySelectorAll('.app-content table:not(.responsive-data-table)').forEach(table => {
+            if (table.closest('.overflow-x-auto, .overflow-x-scroll, .overflow-auto, .app-table-scroll')) return;
+
+            const scroll = document.createElement('div');
+            scroll.className = 'app-table-scroll';
+            scroll.tabIndex = 0;
+            scroll.setAttribute('role', 'region');
+            scroll.setAttribute('aria-label', table.caption?.textContent.trim() || 'Tabel data');
+            table.before(scroll);
+            scroll.append(table);
+        });
+    };
+
+    wrapTables();
+    mobile.addEventListener('change', wrapTables);
+};
+
+const initializeLayout = () => {
     initializeSidebar();
+    initializeMobileTables();
+};
+
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initializeLayout);
+} else {
+    initializeLayout();
 }
 
 document.addEventListener('click', (event) => {
