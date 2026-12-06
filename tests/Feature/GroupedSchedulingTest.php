@@ -1214,6 +1214,7 @@ class GroupedSchedulingTest extends TestCase
         $pending = $source->replicate()->fill([
             'kind' => SessionKind::Makeup, 'makeup_mode' => MakeupMode::Subject, 'source_session_id' => $source->id,
             'starts_at' => '2026-11-12 08:00:00', 'ends_at' => '2026-11-12 09:15:00',
+            'schedule_group_id' => null,
         ]);
         $pending->save();
 
