@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Enums\AssessmentType;
 use App\Enums\AssignmentStatus;
+use App\Enums\AttemptStatus;
 use App\Enums\CheckinMethod;
 use App\Enums\CheckinStatus;
 use App\Enums\PeriodStatus;
@@ -133,6 +134,116 @@ class StudentRosterPeriodTest extends TestCase
         $this->assertDatabaseCount('students', 1);
         $this->assertDatabaseCount('exam_period_students', 2);
         $this->assertSame([$sessionA->id], $student->examAssignments()->pluck('exam_session_id')->all());
+    }
+
+    public function test_makeup_recovers_missing_subject_assignments_using_the_selected_period_roster(): void
+    {
+        $this->withoutVite();
+        $admin = User::factory()->create(['role' => UserRole::SuperAdmin]);
+        $this->actingAs($admin);
+        $year = AcademicYear::create([
+            'name' => '2026/2027', 'starts_on' => '2026-07-01', 'ends_on' => '2027-06-30', 'is_active' => true,
+        ]);
+        $class = SchoolClass::create(['academic_year_id' => $year->id, 'name' => 'X-1', 'grade_level' => 10]);
+        $subject = Subject::create(['code' => 'INF', 'name' => 'Informatika', 'is_active' => true]);
+        $other = Subject::create(['code' => 'MAT', 'name' => 'Matematika', 'is_active' => true]);
+        $campus = Campus::create([
+            'name' => 'Sekolah', 'latitude' => -6.2, 'longitude' => 106.8,
+            'radius_meters' => 100, 'max_accuracy_meters' => 50, 'is_active' => true,
+        ]);
+        $teacher = User::factory()->create(['role' => UserRole::Teacher]);
+        $source = $this->sessionForPeriod('A', $year, $class, $subject, $campus, $teacher);
+        $otherPeriod = $this->sessionForPeriod('B', $year, $class, $subject, $campus, $teacher)
+            ->assessmentSubject->assessmentPeriod;
+        $period = $source->assessmentSubject->assessmentPeriod;
+        $otherComponent = $source->assessmentSubject->replicate()->fill(['subject_id' => $other->id]);
+        $otherComponent->save();
+        $otherSource = $source->replicate()->fill(['assessment_subject_id' => $otherComponent->id]);
+        $otherSource->save();
+        $emptySubject = Subject::create(['code' => 'ENG', 'name' => 'Bahasa Inggris', 'is_active' => true]);
+        $emptyComponent = $source->assessmentSubject->replicate()->fill(['subject_id' => $emptySubject->id]);
+        $emptyComponent->save();
+        $emptySource = $source->replicate()->fill(['assessment_subject_id' => $emptyComponent->id]);
+        $emptySource->save();
+
+        $late = $this->student($class, '301', 'Terdaftar setelah ujian');
+        $legacy = $this->student($class, '302', 'Terdaftar lewat mapel lain');
+        $outside = $this->student($class, '303', 'Hanya periode B');
+        $unregistered = $this->student($class, '304', 'Siswa tanpa periode');
+        $finished = $this->student($class, '305', 'Sudah mengumpulkan');
+        $restarted = $this->student($class, '306', 'Pernah mulai lalu direset');
+        foreach ([$late, $outside, $finished, $restarted] as $student) {
+            $student->forceFill(['exam_period_restricted' => true])->save();
+            $student->examPeriods()->attach($student->is($outside) ? $otherPeriod->id : $period->id);
+        }
+        $this->assign($legacy, $otherSource);
+        $this->assign($outside, $otherSource);
+        $completed = $this->assign($finished, $source);
+        $completed->update(['status' => AssignmentStatus::Completed]);
+        $previous = $completed->attempt()->create([
+            'status' => AttemptStatus::Submitted, 'started_at' => $source->starts_at,
+            'submitted_at' => $source->ends_at, 'score' => 82, 'device_session_hash' => str_repeat('a', 64),
+        ]);
+        $resetAssignment = $this->assign($restarted, $source);
+        $resetAssignment->attemptResets()->create([
+            'original_attempt_id' => $previous->id + 1000,
+            'performed_by_user_id' => $admin->id,
+            'reason' => 'Reset sebelumnya', 'snapshot' => ['status' => 'in_progress'],
+        ]);
+
+        $this->get(route('academic.index', ['room_period_id' => $period->id]))
+            ->assertOk()->assertViewHas('students', fn ($students) =>
+                $students->getCollection()->modelKeys() === [$restarted->id, $finished->id, $legacy->id, $late->id]);
+        $this->get(route('academic.index', ['room_period_id' => $otherPeriod->id]))
+            ->assertOk()->assertViewHas('students', fn ($students) => $students->getCollection()->modelKeys() === [$outside->id]);
+
+        $outsideUser = User::factory()->create(['role' => UserRole::Student, 'must_change_password' => false]);
+        $outside->update(['user_id' => $outsideUser->id]);
+        $this->actingAs($outsideUser)->get(route('student.exams.index'))->assertOk()->assertDontSee('Matematika');
+        $this->post(route('student.exams.start', $outside->examAssignments()->sole()))
+            ->assertSessionHasErrors('exam');
+        $this->actingAs($admin);
+
+        $this->travelTo($source->ends_at->copy()->addMinute());
+        $day = now()->addDay()->toDateString();
+        $route = route('scheduling.periods.makeup', $period);
+        $input = [
+            'campus_id' => $campus->id, 'makeup_starts_on' => $day, 'makeup_ends_on' => $day,
+            'makeup_start_time' => '08:00', 'makeup_status' => 'published',
+            'makeup_subject_ids' => [$subject->id, $emptySubject->id],
+        ];
+        $this->post($route, $input + ['makeup_mode' => 'required', 'makeup_end_time' => '08:10'])
+            ->assertSessionHasNoErrors()->assertSessionHas('period_makeup_result.message',
+                fn ($message) => str_contains($message, 'Masih ada 6 penugasan'));
+        $this->assertFalse($late->examAssignments()->exists());
+
+        $this->post($route, $input + ['makeup_mode' => 'required', 'makeup_end_time' => '12:00'])
+            ->assertSessionHasNoErrors();
+        foreach ([$late, $legacy] as $student) {
+            $this->assertSame('required', $student->examAssignments()
+                ->where('assessment_subject_id', $source->assessment_subject_id)->sole()->examSession->makeup_mode->value);
+        }
+        $this->assertSame(4, $emptyComponent->assignments()->count());
+        $this->assertSame($source->id, $resetAssignment->fresh()->exam_session_id);
+        $this->assertSame($previous->id, $completed->attempt()->sole()->id);
+        $this->assertSame(1, $outside->examAssignments()->count());
+        $this->assertFalse($unregistered->examAssignments()->exists());
+
+        $retake = $input + ['makeup_mode' => 'subject', 'makeup_end_time' => '12:00'];
+        $this->post($route, $retake)->assertSessionHasNoErrors()
+            ->assertSessionHas('period_makeup_result.subjects.'.$subject->id.'.participants', 4)
+            ->assertSessionHas('period_makeup_result.subjects.'.$emptySubject->id.'.participants', 4);
+        foreach ([$late, $legacy, $finished, $restarted] as $student) {
+            $assignment = $student->examAssignments()->where('assessment_subject_id', $source->assessment_subject_id)->sole();
+            $this->assertSame('subject', $assignment->examSession->makeup_mode->value);
+            $this->assertNull($assignment->attempt);
+        }
+        $this->assertSame(1, $source->assessmentSubject->assignments()->pluck('exam_session_id')->unique()->count());
+        $this->assertSame('82.00', $completed->attemptResets()->sole()->snapshot['score']);
+        $this->post($route, $retake)->assertSessionHasNoErrors()
+            ->assertSessionHas('period_makeup_result.subjects.'.$subject->id.'.already_scheduled', 4);
+        $this->assertSame(4, $emptyComponent->assignments()->count());
+        $this->assertSame(4, $source->assessmentSubject->assignments()->count());
     }
 
     public function test_logout_signals_success_to_sis_mobile(): void

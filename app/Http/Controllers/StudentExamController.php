@@ -37,7 +37,12 @@ class StudentExamController extends Controller
         $nowWib = now(ExamSchedule::TIMEZONE)->locale('id');
         $today = $nowWib->toDateString();
 
+        $periodIds = $student->exam_period_restricted ? $student->examPeriods()->pluck('assessment_periods.id') : null;
         $assignmentsByDate = $student->examAssignments()
+            ->matchesSessionComponent()
+            ->when($periodIds !== null, fn ($assignments) => $assignments->whereHas(
+                'assessmentSubject', fn ($components) => $components->whereIn('assessment_period_id', $periodIds),
+            ))
             ->with([
                 'assessmentSubject' => fn ($component) => $component->with(['assessmentPeriod', 'subject'])
                     ->withExists([
@@ -127,6 +132,10 @@ class StudentExamController extends Controller
     {
         $student = $this->student($request);
         $this->assertAssignmentOwner($assignment, $student);
+        if ($student->exam_period_restricted && ! $student->allowsExamPeriod($assignment->assessmentSubject->assessment_period_id)) {
+            return back()->withErrors(['exam' => 'Siswa belum terdaftar pada periode ujian ini.']);
+        }
+
         $assignment->load('examSession');
         $checkin = DailyCheckin::query()
             ->where('student_id', $student->id)

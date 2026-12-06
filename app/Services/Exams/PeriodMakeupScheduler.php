@@ -11,6 +11,7 @@ use App\Models\Campus;
 use App\Models\ExamAssignment;
 use App\Models\ExamSession;
 use App\Models\SchoolClass;
+use App\Models\Student;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
@@ -33,6 +34,7 @@ class PeriodMakeupScheduler
             $mode = MakeupMode::from($settings['makeup_mode']);
             $retake = $mode === MakeupMode::Subject;
             $eligibleAssignments = fn (Builder $assignments) => $assignments->forActiveStudents($period->id)
+                ->matchesSessionComponent()
                 ->when($retake, fn (Builder $eligible) => $eligible->where('status', '!=', AssignmentStatus::Cancelled),
                     fn (Builder $eligible) => $eligible->awaitingRequiredMakeup());
             $endedSources = fn (Builder $sessions) => $sessions
@@ -43,7 +45,8 @@ class PeriodMakeupScheduler
                 ->where('status', '!=', SessionStatus::Draft)
                 ->where('starts_at', '<=', $now)
                 ->where(fn (Builder $ended) => $ended->where('status', SessionStatus::Closed)->orWhere('ends_at', '<=', $now));
-            $pendingAssignments = fn (Builder $assignments) => $assignments->forActiveStudents()->awaitingMakeup();
+            $pendingAssignments = fn (Builder $assignments) => $assignments->forActiveStudents($period->id)
+                ->matchesSessionComponent()->awaitingMakeup();
             $pendingSources = fn (Builder $sessions) => $sessions
                 ->where('kind', SessionKind::Makeup)
                 ->where('starts_at', '>', $now)
@@ -54,7 +57,9 @@ class PeriodMakeupScheduler
                         ->whereHas('assessmentSubject.examSessions', $endedSources)));
             $eligibleSources = fn (Builder $sessions) => $sessions
                 ->where(fn (Builder $sources) => $sources
-                    ->where(fn (Builder $ended) => $ended->tap($endedSources)->whereHas('assignments', $eligibleAssignments))
+                    ->where(fn (Builder $ended) => $ended->tap($endedSources)
+                        ->where(fn (Builder $withRoster) => $withRoster->where('kind', SessionKind::Regular)
+                            ->orWhereHas('assignments', $eligibleAssignments)))
                     ->when($retake, fn (Builder $sources) => $sources
                         ->orWhere(fn (Builder $pending) => $pending->tap($pendingSources)->whereHas('assignments', $pendingAssignments))));
             $selectedComponents = $period->assessmentSubjects()
@@ -96,6 +101,10 @@ class PeriodMakeupScheduler
                         ->orWhere(fn (Builder $pending) => $pending->whereIn('exam_session_id', $pendingIds)->tap($pendingAssignments))))
                 ->when($retake, fn (Builder $query) => $query->with('attempt:id,exam_assignment_id'))
                 ->orderBy('id')->lockForUpdate()->get()->groupBy('exam_session_id');
+            foreach ($this->missingAssignments($period, $components, $sources) as $sourceId => $missing) {
+                $rosters->put($sourceId, $rosters->get($sourceId, collect())->concat($missing));
+            }
+
             $subjectOf = fn (ExamSession $session): int => $components[$session->assessment_subject_id]->subject_id;
             foreach ($sources as $source) {
                 $subjectId = $subjectOf($source);
@@ -136,7 +145,7 @@ class PeriodMakeupScheduler
                     && $session->starts_at->toTimeString() >= $firstStart->toTimeString()
                     && $session->ends_at->toTimeString() <= $lastEnd->toTimeString())
                 ->sortBy('starts_at')->groupBy($sourceKey);
-            foreach ($sources as $source) {
+            $reuse = function (ExamSession $source) use (&$existing, $sourceKey, &$rosters, $duration, $sourceEnd, $retake, $mode, $place): void {
                 $targets = $existing->get($sourceKey($source), collect())
                     ->sortBy(fn (ExamSession $target) => $target->id !== $source->id);
                 foreach ($targets as $target) {
@@ -163,11 +172,18 @@ class PeriodMakeupScheduler
                     $place($source, $target, $roster, false);
                     $rosters->put($source->id, collect());
                 }
-            }
+            };
+            $sources->each($reuse);
 
             $groups = $sources->filter(fn (ExamSession $source) => $rosters->get($source->id)?->isNotEmpty())
                 ->groupBy(fn (ExamSession $source) => ($source->schedule_group_id ?? 'session-'.$source->id).':'.$duration($source));
             foreach ($groups as $group) {
+                $group->each($reuse);
+                $group = $group->filter(fn (ExamSession $source) => $rosters->get($source->id)?->isNotEmpty());
+                if ($group->isEmpty()) {
+                    continue;
+                }
+
                 $studentIds = $group->flatMap(fn (ExamSession $source) => $rosters[$source->id]->pluck('student_id'))->unique();
                 $minutes = $duration($group->first());
                 $availableFrom = max($now, $group->map($sourceEnd)->max())->ceilMinute();
@@ -193,6 +209,11 @@ class PeriodMakeupScheduler
                         'duration_minutes' => $minutes,
                     ]);
                     $place($source, $target, $rosters[$source->id], true);
+                    $key = $sourceKey($source);
+                    if (! $existing->has($key)) {
+                        $existing->put($key, collect());
+                    }
+                    $existing->get($key)->push($target);
                 }
             }
 
@@ -205,9 +226,39 @@ class PeriodMakeupScheduler
         }, 3);
     }
 
+    private function missingAssignments(AssessmentPeriod $period, Collection $components, Collection $sources): Collection
+    {
+        $regular = $sources->where('kind', SessionKind::Regular)->sortByDesc('starts_at')->unique('assessment_subject_id');
+        if ($regular->isEmpty()) {
+            return collect();
+        }
+
+        $componentIds = $regular->pluck('assessment_subject_id');
+        $classIds = $components->only($componentIds->all())->pluck('school_class_id')->unique();
+        $students = Student::query()->where('is_active', true)->participantsInPeriod($period)
+            ->whereIn('school_class_id', $classIds)
+            ->with(['examAssignments' => fn ($assignments) => $assignments
+                ->whereIn('assessment_subject_id', $componentIds)
+                ->select(['id', 'student_id', 'assessment_subject_id'])])
+            ->orderBy('id')->lockForUpdate()->get()->groupBy('school_class_id');
+
+        return $regular->mapWithKeys(function (ExamSession $source) use ($components, $students): array {
+            $componentId = $source->assessment_subject_id;
+            $classId = $components[$componentId]->school_class_id;
+            $missing = $students->get($classId, collect())
+                ->reject(fn (Student $student) => $student->examAssignments->contains('assessment_subject_id', $componentId))
+                ->map(fn (Student $student) => new ExamAssignment([
+                    'student_id' => $student->id,
+                    'assessment_subject_id' => $componentId,
+                ]));
+
+            return [$source->id => $missing];
+        })->filter(fn (Collection $missing) => $missing->isNotEmpty());
+    }
+
     private function alreadyScheduled(AssessmentPeriod $period, array $subjectIds, CarbonImmutable $now): Collection
     {
-        return ExamAssignment::query()->forActiveStudents($period->id)
+        return ExamAssignment::query()->forActiveStudents($period->id)->matchesSessionComponent()
             ->join('assessment_subjects', 'assessment_subjects.id', '=', 'exam_assignments.assessment_subject_id')
             ->where('assessment_subjects.assessment_period_id', $period->id)
             ->whereIn('assessment_subjects.subject_id', $subjectIds)
@@ -282,13 +333,14 @@ class PeriodMakeupScheduler
 
     private function place(ExamSession $source, ExamSession $target, Collection $roster, User $actor, bool $retake): int
     {
+        $existing = $roster->filter(fn (ExamAssignment $assignment) => $assignment->exists);
         if ($retake) {
-            foreach ($roster->filter(fn (ExamAssignment $assignment) => $assignment->attempt !== null) as $assignment) {
+            foreach ($existing->filter(fn (ExamAssignment $assignment) => $assignment->attempt !== null) as $assignment) {
                 $this->resets->archiveForSubjectMakeup($assignment, $source, $target, $actor);
             }
         }
 
-        return ExamAssignment::query()->whereKey($roster->pluck('id'))
+        $moved = ExamAssignment::query()->whereKey($existing->pluck('id')->all())
             ->where('exam_session_id', $source->id)
             ->where('assessment_subject_id', $target->assessment_subject_id)
             ->when($retake, fn (Builder $roster) => $roster->where('status', '!=', AssignmentStatus::Cancelled)->whereDoesntHave('attempt'),
@@ -297,5 +349,20 @@ class PeriodMakeupScheduler
                 'status' => AssignmentStatus::Scheduled,
                 'assigned_at' => now(),
             ]);
+
+        // Place students without an original assignment directly in the new session.
+        foreach ($roster->reject(fn (ExamAssignment $assignment) => $assignment->exists) as $missing) {
+            $assignment = ExamAssignment::query()->firstOrCreate([
+                'student_id' => $missing->student_id,
+                'assessment_subject_id' => $target->assessment_subject_id,
+            ], [
+                'exam_session_id' => $target->id,
+                'status' => AssignmentStatus::Scheduled,
+                'assigned_at' => now(),
+            ]);
+            $moved += (int) $assignment->wasRecentlyCreated;
+        }
+
+        return $moved;
     }
 }

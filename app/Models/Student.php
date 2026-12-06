@@ -73,17 +73,24 @@ class Student extends Model
         return ! $this->exam_period_restricted || $this->examPeriods->contains('id', $periodId);
     }
 
+    public function scopeAllowedInExamPeriod(Builder $query, int $periodId): Builder
+    {
+        return $query->where(fn (Builder $students) => $students->where('exam_period_restricted', false)
+            ->orWhereHas('examPeriods', fn (Builder $periods) => $periods->whereKey($periodId)));
+    }
+
     public function scopeParticipantsInPeriod(Builder $query, AssessmentPeriod $period): Builder
     {
         return $query->whereHas('schoolClass', fn (Builder $classes) => $classes
             ->where('academic_year_id', $period->academic_year_id))
             ->where(fn (Builder $students) => $students
                 ->whereHas('examPeriods', fn (Builder $periods) => $periods->whereKey($period->id))
-                ->orWhereHas('examAssignments', fn (Builder $assignments) => $assignments
-                    ->where('status', '!=', AssignmentStatus::Cancelled)
-                    ->whereHas('assessmentSubject', fn (Builder $subjects) => $subjects->where('assessment_period_id', $period->id))
-                    ->whereHas('examSession', fn (Builder $sessions) => $sessions
-                        ->whereColumn('exam_sessions.assessment_subject_id', 'exam_assignments.assessment_subject_id'))));
+                ->orWhere(fn (Builder $legacy) => $legacy
+                    ->where('exam_period_restricted', false)
+                    ->whereHas('examAssignments', fn (Builder $assignments) => $assignments
+                        ->where('status', '!=', AssignmentStatus::Cancelled)
+                        ->whereHas('assessmentSubject', fn (Builder $subjects) => $subjects->where('assessment_period_id', $period->id))
+                        ->matchesSessionComponent())));
     }
 
     public function examAssignments(): HasMany

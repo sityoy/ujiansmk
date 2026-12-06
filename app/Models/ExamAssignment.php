@@ -45,10 +45,13 @@ class ExamAssignment extends Model
     public function scopeForActiveStudents(Builder $query, ?int $periodId = null): Builder
     {
         return $query->whereHas('student', fn (Builder $students) => $students->where('is_active', true)
-            ->when($periodId !== null, fn (Builder $students) => $students->where(
-                fn (Builder $enrollment) => $enrollment->where('exam_period_restricted', false)
-                    ->orWhereHas('examPeriods', fn (Builder $periods) => $periods->whereKey($periodId)),
-            )));
+            ->when($periodId !== null, fn (Builder $students) => $students->allowedInExamPeriod($periodId)));
+    }
+
+    public function scopeMatchesSessionComponent(Builder $query): Builder
+    {
+        return $query->whereHas('examSession', fn (Builder $sessions) => $sessions
+            ->whereColumn('exam_sessions.assessment_subject_id', 'exam_assignments.assessment_subject_id'));
     }
 
     public function scopeAwaitingMakeup(Builder $query): Builder
