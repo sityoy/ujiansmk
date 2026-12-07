@@ -13,7 +13,7 @@
     <section class="rounded-3xl border border-white/10 bg-white/[0.035] p-6 md:p-8">
         <p class="text-xs font-semibold uppercase tracking-[0.18em] text-emerald-300">ATS · ASAS · AAT · UUB · Lainnya</p>
         <h2 class="mt-2 text-2xl font-semibold text-white">Hasil seluruh periode ujian</h2>
-        <p class="mt-3 max-w-3xl text-sm leading-6 text-slate-400">Pilih mapel, lalu buka rekap kelas untuk melihat atau mencetak nilainya. Hasil koreksi terbaru terlihat saat rekap dibuka kembali.</p>
+        <p class="mt-3 max-w-3xl text-sm leading-6 text-slate-400">Pilih periode dan mapel. Buka rekap satu kelas untuk cetak atau unduh PDF, atau unduh semua kelas dalam ZIP berisi satu Excel per kelas.</p>
 
         <form method="GET" class="mt-6 grid gap-3 rounded-2xl border border-white/10 bg-slate-950/40 p-4 sm:grid-cols-2 xl:grid-cols-5">
             <select name="academic_year_id" aria-label="Tahun pelajaran" class="min-w-0 rounded-xl border border-white/10 bg-slate-950 px-4 py-3 text-sm">
@@ -49,13 +49,19 @@
                             <h3 class="mt-2 font-semibold text-white">{{ $period->name }}</h3>
                             <p class="mt-1 text-xs text-slate-500">{{ $period->academicYear->name }}{{ $period->academicYear->is_active ? ' · Tahun aktif' : '' }} · {{ $period->starts_on->format('d/m/Y') }}–{{ $period->ends_on->format('d/m/Y') }}</p>
                         </div>
-                        <div class="flex flex-wrap gap-2">
-                            @forelse ($period->accessibleClasses as $class)
-                                <a href="{{ route('reports.exam-results.print', [$period, $class, 'subject_id' => $filters['subject_id'] ?? null]) }}" target="_blank" rel="noopener" class="rounded-xl border border-emerald-400/20 bg-emerald-400/10 px-4 py-2 text-xs font-medium text-emerald-200 hover:bg-emerald-400/20">Lihat/Cetak {{ $class->name }}</a>
-                            @empty
-                                <span class="text-xs text-slate-500">Tidak ada kelas yang dapat diakses oleh akun ini.</span>
-                            @endforelse
+                    </div>
+                    @if ($period->accessibleClasses->isNotEmpty())
+                        <div class="mt-4 flex flex-wrap gap-2 border-t border-white/10 pt-4">
+                            <a href="{{ route('reports.exam-results.print-all', [$period, 'subject_id' => $filters['subject_id'] ?? null]) }}" target="_blank" rel="noopener" class="rounded-xl bg-emerald-400 px-4 py-2 text-xs font-semibold text-slate-950">Cetak semua kelas</a>
+                            <a href="{{ route('reports.exam-results.download', [$period, 'subject_id' => $filters['subject_id'] ?? null]) }}" class="rounded-xl border border-emerald-400/20 px-4 py-2 text-xs font-medium text-emerald-200">Unduh Excel per kelas (ZIP)</a>
                         </div>
+                    @endif
+                    <div class="mt-3 flex flex-wrap gap-2">
+                        @forelse ($period->accessibleClasses as $class)
+                            <a href="{{ route('reports.exam-results.print', [$period, $class, 'subject_id' => $filters['subject_id'] ?? null]) }}" target="_blank" rel="noopener" class="rounded-xl border border-emerald-400/20 bg-emerald-400/10 px-4 py-2 text-xs font-medium text-emerald-200 hover:bg-emerald-400/20">Lihat/Cetak {{ $class->name }}</a>
+                        @empty
+                            <span class="text-xs text-slate-500">Tidak ada kelas yang dapat diakses oleh akun ini.</span>
+                        @endforelse
                     </div>
                 </article>
             @empty

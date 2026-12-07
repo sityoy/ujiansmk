@@ -76,7 +76,6 @@
     </style>
 </head>
 <body>
-    @php($printFilename = 'rekap-nilai-ujian-inti'.($selectedSubject ? '-'.str($selectedSubject->name)->slug() : ''))
     @php($scoreNote = 'Rata-rata memakai nilai akhir yang tersedia pada rekap ini. Peringkat muncul setelah nilai akhir semua mapel yang ditampilkan lengkap.')
     <div class="toolbar">
         <span>{{ $period->name }} · {{ $schoolClass->name }}</span>
@@ -92,7 +91,7 @@
                 <button type="submit">Tampilkan</button>
             </form>
         @endif
-        <x-print-actions :filename="$printFilename" landscape :margin="10" />
+        <x-print-actions :filename="$filename" landscape :margin="10" />
     </div>
 
     <main class="screen-results report-sheet" aria-labelledby="screen-results-title">

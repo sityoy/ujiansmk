@@ -1,0 +1,158 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Enums\AssignmentStatus;
+use App\Enums\AttemptStatus;
+use App\Enums\GradingStatus;
+use App\Enums\PeriodStatus;
+use App\Enums\UserRole;
+use App\Models\AcademicYear;
+use App\Models\AssessmentPeriod;
+use App\Models\AssessmentSubject;
+use App\Models\ExamAssignment;
+use App\Models\ExamAttempt;
+use App\Models\ExamSession;
+use App\Models\SchoolClass;
+use App\Models\Student;
+use App\Models\Subject;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+use ZipArchive;
+
+class ExamResultsByClassTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_class_reports_and_workbooks_use_only_the_selected_period_and_class(): void
+    {
+        $this->withoutVite();
+        $admin = User::factory()->create(['role' => UserRole::SuperAdmin, 'must_change_password' => false]);
+        $year = AcademicYear::create(['name' => '2026/2027', 'starts_on' => '2026-07-01', 'ends_on' => '2027-06-30', 'is_active' => true]);
+        $first = SchoolClass::create(['academic_year_id' => $year->id, 'name' => 'X-1', 'grade_level' => 10]);
+        $second = SchoolClass::create(['academic_year_id' => $year->id, 'name' => 'X-2', 'grade_level' => 10]);
+        $period = $this->period($year, 'ujian-a', 'Periode Terpilih', 1);
+        $other = $this->period($year, 'ujian-b', 'Periode Lain', 2);
+        $empty = $this->period($year, 'ujian-c', 'Periode Tanpa Mapel', 3);
+        $math = Subject::create(['name' => 'Matematika', 'code' => 'MTK', 'is_active' => true]);
+        $onlyOtherPeriod = Subject::create(['name' => 'Mapel Periode Lain', 'code' => 'MPB', 'is_active' => true]);
+        $session = $this->session($period, $first, $math);
+        $secondSession = $this->session($period, $second, $math);
+        $otherSession = $this->session($other, $first, $onlyOtherPeriod);
+
+        $included = $this->student($first, '00101', 'Peserta Periode A', $period);
+        $excluded = $this->student($first, '00102', 'Peserta Periode B', $other);
+        $legacy = $this->student($first, '00103', 'Peserta Historis', null);
+        $secondStudent = $this->student($second, '00104', 'Peserta Kelas Kedua', $period);
+        $pending = $this->student($first, '00105', 'Peserta Menunggu Koreksi', $period);
+
+        $this->attempt($session, $included, 78.91);
+        $this->attempt($session, $excluded, 93.82);
+        $this->attempt($otherSession, $included, 92.73);
+        $this->attempt($session, $legacy, 70.64);
+        $this->attempt($secondSession, $secondStudent, 82.55);
+        $this->attempt($session, $pending, 91.46, GradingStatus::Pending);
+
+        $this->actingAs($admin)->get(route('reports.exam-results.index'))->assertOk()
+            ->assertSee('Cetak semua kelas')->assertSee('Unduh Excel per kelas')->assertDontSee('Periode Tanpa Mapel');
+        $this->get(route('reports.exam-results.print', [$period, $first]))->assertOk()
+            ->assertSee('Peserta Periode A')->assertSee('Peserta Historis')->assertSee('78,91')
+            ->assertDontSee('Peserta Periode B')->assertDontSee('Peserta Kelas Kedua')
+            ->assertDontSee('Mapel Periode Lain')->assertDontSee('91,46');
+        $this->get(route('reports.exam-results.print', [$period, $first, 'subject_id' => $onlyOtherPeriod->id]))->assertNotFound();
+        $this->get(route('reports.exam-results.print-all', [$empty]))->assertNotFound();
+        $this->get(route('reports.exam-results.print-all', [$period]))->assertOk()
+            ->assertSee('aria-label="Kelas X-1"', false)->assertSee('aria-label="Kelas X-2"', false)
+            ->assertSee('Peserta Kelas Kedua')->assertDontSee('Peserta Periode B');
+        $this->get(route('reports.exam-results.print-all', [$period, 'subject_id' => $onlyOtherPeriod->id]))->assertNotFound();
+
+        $download = $this->get(route('reports.exam-results.download', [$period]))->assertOk()
+            ->assertDownload('hasil-ujian-ujian-a-semua-kelas.zip');
+        $path = $download->baseResponse->getFile()->getPathname();
+        $zip = new ZipArchive;
+        try {
+            $this->assertTrue($zip->open($path));
+            $this->assertSame(2, $zip->numFiles);
+            foreach ([[$first, 'x-1', 'Peserta Periode A', 'Peserta Kelas Kedua'], [$second, 'x-2', 'Peserta Kelas Kedua', 'Peserta Periode A']] as [$class, $slug, $expected, $otherClass]) {
+                $workbook = $zip->getFromName("hasil-ujian-ujian-a-$slug-{$class->id}.xlsx");
+                $this->assertIsString($workbook);
+                $file = tempnam(sys_get_temp_dir(), 'exam_result_test_');
+                file_put_contents($file, $workbook);
+                $spreadsheet = new ZipArchive;
+                try {
+                    $this->assertTrue($spreadsheet->open($file));
+                    $xml = $spreadsheet->getFromName('xl/worksheets/sheet1.xml');
+                    $this->assertStringContainsString($expected, $xml);
+                    $this->assertStringNotContainsString($otherClass, $xml);
+                    $this->assertStringNotContainsString('Peserta Periode B', $xml);
+                    $this->assertStringNotContainsString('Mapel Periode Lain', $xml);
+                    $spreadsheet->close();
+                } finally {
+                    @unlink($file);
+                }
+            }
+            $zip->close();
+        } finally {
+            @unlink($path);
+        }
+
+        $principal = User::factory()->create(['role' => UserRole::Principal, 'must_change_password' => false]);
+        $this->actingAs($principal)->get(route('reports.exam-results.print-all', [$period]))->assertOk();
+        $teacher = User::factory()->create(['role' => UserRole::Teacher, 'must_change_password' => false]);
+        $this->actingAs($teacher)->get(route('reports.exam-results.download', [$period]))->assertForbidden();
+        $proctor = User::factory()->create(['role' => UserRole::Proctor, 'must_change_password' => false]);
+        $this->actingAs($proctor)->get(route('reports.exam-results.print-all', [$period]))->assertForbidden();
+    }
+
+    private function period(AcademicYear $year, string $code, string $name, int $sequence): AssessmentPeriod
+    {
+        return AssessmentPeriod::create([
+            'academic_year_id' => $year->id, 'code' => $code, 'name' => $name, 'type' => 'aas',
+            'semester' => 'odd', 'sequence_no' => $sequence, 'status' => PeriodStatus::Closed,
+            'starts_on' => '2026-12-01', 'ends_on' => '2026-12-07',
+        ]);
+    }
+
+    private function session(AssessmentPeriod $period, SchoolClass $class, Subject $subject): ExamSession
+    {
+        $component = AssessmentSubject::create([
+            'assessment_period_id' => $period->id, 'school_class_id' => $class->id, 'subject_id' => $subject->id,
+        ]);
+
+        return ExamSession::create([
+            'assessment_subject_id' => $component->id, 'room_name' => 'Ruang ujian', 'kind' => 'regular',
+            'status' => 'closed', 'starts_at' => '2026-12-05 08:00:00', 'ends_at' => '2026-12-05 09:00:00',
+            'duration_minutes' => 60,
+        ]);
+    }
+
+    private function student(SchoolClass $class, string $number, string $name, ?AssessmentPeriod $period): Student
+    {
+        $user = User::factory()->create(['role' => UserRole::Student, 'must_change_password' => false]);
+        $student = Student::create([
+            'user_id' => $user->id, 'school_class_id' => $class->id, 'student_number' => $number,
+            'full_name' => $name, 'is_active' => true,
+        ]);
+
+        if ($period !== null) {
+            $student->forceFill(['exam_period_restricted' => true])->save();
+            $student->examPeriods()->attach($period);
+        }
+
+        return $student;
+    }
+
+    private function attempt(ExamSession $session, Student $student, float $score, GradingStatus $grading = GradingStatus::Automatic): void
+    {
+        $assignment = ExamAssignment::create([
+            'assessment_subject_id' => $session->assessment_subject_id, 'student_id' => $student->id,
+            'exam_session_id' => $session->id, 'status' => AssignmentStatus::Completed, 'assigned_at' => $session->starts_at,
+        ]);
+
+        ExamAttempt::create([
+            'exam_assignment_id' => $assignment->id, 'status' => AttemptStatus::Submitted, 'started_at' => $session->starts_at,
+            'submitted_at' => $session->ends_at, 'score' => $score, 'grading_status' => $grading,
+        ]);
+    }
+}
