@@ -10,8 +10,16 @@
         body { margin: 0 auto; max-width: 1600px; padding: 0 16px; font: 12px/1.45 Arial, sans-serif; color: #0f172a; }
         .toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; margin-bottom: 12px; color: white; background: #0f172a; }
         .toolbar button { border: 0; border-radius: 6px; padding: 8px 14px; background: #34d399; font-weight: 700; cursor: pointer; }
-        .subject-filter { display: flex; align-items: center; flex-wrap: wrap; min-width: 0; gap: 8px; }
-        .subject-filter select { max-width: 100%; padding: 7px 10px; border: 1px solid #94a3b8; border-radius: 6px; color: white; background: #1e293b; }
+        .result-filters { display: flex; align-items: center; flex-wrap: wrap; min-width: 0; gap: 8px; }
+        .result-filters select { max-width: 100%; padding: 7px 10px; border: 1px solid #94a3b8; border-radius: 6px; color: white; background: #1e293b; }
+        .result-filters { flex: 1 1 27rem; }
+        .result-field { display: flex; align-items: center; flex-wrap: wrap; gap: .35rem; min-width: 0; }
+        .result-field select { min-width: 0; font: inherit; }
+        @media screen and (max-width: 600px) {
+            .result-filters { align-items: stretch; }
+            .result-field { flex: 1 1 100%; }
+            .result-field select { width: 100%; }
+        }
         .results-heading { padding-top: 12px; }
         .letterhead { width: 100%; max-height: 30mm; object-fit: contain; margin-bottom: 5mm; }
         h1 { margin: 0; text-align: center; font-size: 16px; }
@@ -79,18 +87,26 @@
     @php($scoreNote = 'Rata-rata memakai nilai akhir yang tersedia pada rekap ini. Peringkat muncul setelah nilai akhir semua mapel yang ditampilkan lengkap.')
     <div class="toolbar">
         <span>{{ $period->name }} · {{ $schoolClass->name }}</span>
-        @if ($subjectOptions->count() > 1)
-            <form class="subject-filter" method="GET" action="{{ route('reports.exam-results.print', [$period, $schoolClass]) }}">
-                <label for="print-subject">Mata pelajaran</label>
+        <form class="result-filters" method="GET" action="{{ route('reports.exam-results.print', [$period, $schoolClass]) }}">
+            <label class="result-field" for="print-class">
+                <span>Kelas</span>
+                <select id="print-class" name="class_id" required>
+                    @foreach ($classOptions as $class)
+                        <option value="{{ $class->id }}" @selected($schoolClass->is($class))>{{ $class->name }}</option>
+                    @endforeach
+                </select>
+            </label>
+            <label class="result-field" for="print-subject">
+                <span>Mata pelajaran</span>
                 <select id="print-subject" name="subject_id">
                     <option value="">{{ $isTeacher ? 'Semua mapel yang diampu' : 'Semua mata pelajaran' }}</option>
                     @foreach ($subjectOptions as $option)
                         <option value="{{ $option->id }}" @selected($selectedSubject?->id === $option->id)>{{ $option->name }}</option>
                     @endforeach
                 </select>
-                <button type="submit">Tampilkan</button>
-            </form>
-        @endif
+            </label>
+            <button type="submit">Tampilkan</button>
+        </form>
         @php($printFilename = 'rekap-nilai-ujian-inti'.($selectedSubject ? '-'.str($selectedSubject->name)->slug() : '').'-'.$filename)
         <x-print-actions :filename="$printFilename" landscape :margin="10" />
     </div>

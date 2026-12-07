@@ -106,6 +106,58 @@ class ExamResultsByClassTest extends TestCase
         $this->actingAs($proctor)->get(route('reports.exam-results.print-all', [$period]))->assertForbidden();
     }
 
+    public function test_class_picker_keeps_the_period_and_uses_each_roles_access(): void
+    {
+        $this->withoutVite();
+        $teacher = User::factory()->create(['role' => UserRole::Teacher, 'must_change_password' => false]);
+        $year = AcademicYear::create(['name' => '2026/2027', 'starts_on' => '2026-07-01', 'ends_on' => '2027-06-30', 'is_active' => true]);
+        $period = $this->createAssessmentPeriod($year, 'ujian-a', 'Periode Terpilih', 1);
+        $otherPeriod = $this->createAssessmentPeriod($year, 'ujian-b', 'Periode Lain', 2);
+        $class = fn (string $name) => SchoolClass::create(['academic_year_id' => $year->id, 'name' => $name, 'grade_level' => 10]);
+        $first = $class('X-1');
+        $second = $class('X-2');
+        $third = $class('X-3');
+        $draft = $class('X-4');
+        $outside = $class('X-5');
+        $math = Subject::create(['name' => 'Matematika', 'code' => 'MTK', 'is_active' => true]);
+        $language = Subject::create(['name' => 'Bahasa', 'code' => 'BHS', 'is_active' => true]);
+        foreach ([$first, $second] as $room) {
+            $room->update(['homeroom_teacher_user_id' => $teacher->id]);
+            $this->createExamSession($period, $room, $math)->assessmentSubject->update(['teacher_user_id' => $teacher->id]);
+        }
+        $this->createExamSession($period, $third, $language);
+        $this->createExamSession($period, $draft, $math)->update(['status' => 'draft']);
+        $this->createExamSession($otherPeriod, $outside, $math);
+
+        $print = fn (SchoolClass $room, array $filters = []) => route('reports.exam-results.print', [$period, $room, ...$filters]);
+        $hasClasses = fn (array $ids) => fn ($classes) => $classes->pluck('id')->all() === $ids;
+        foreach ([UserRole::SuperAdmin, UserRole::Committee, UserRole::Principal] as $role) {
+            $this->actingAs(User::factory()->create(['role' => $role, 'must_change_password' => false]));
+            $this->get($print($first))->assertOk()->assertSee('name="class_id"', false)
+                ->assertViewHas('classOptions', $hasClasses([$first->id, $second->id, $third->id, $draft->id]));
+            $this->get($print($first, ['class_id' => $second->id, 'subject_id' => $math->id]))
+                ->assertRedirect($print($second, ['subject_id' => $math->id]));
+            $this->get($print($first, ['class_id' => $third->id, 'subject_id' => $math->id]))
+                ->assertRedirect($print($third));
+            $this->get($print($first, ['class_id' => $outside->id]))->assertNotFound();
+        }
+
+        $this->actingAs($teacher)->get($print($first))->assertOk()
+            ->assertViewHas('classOptions', $hasClasses([$first->id, $second->id]));
+        $this->get($print($first, ['class_id' => $second->id]))->assertRedirect($print($second));
+        $this->get($print($first, ['class_id' => $third->id]))->assertForbidden();
+
+        $proctor = User::factory()->create(['role' => UserRole::Proctor, 'must_change_password' => false]);
+        $this->actingAs($proctor)->get(route('reports.exam-results.index'))->assertOk()->assertDontSee('Cetak semua kelas');
+        $this->get($print($first))->assertOk()->assertViewHas('classOptions', $hasClasses([$first->id, $second->id, $third->id]));
+        $this->get($print($first, ['class_id' => $draft->id]))->assertForbidden();
+        $this->get($print($draft))->assertForbidden();
+        $this->get(route('reports.exam-results.download', [$period]))->assertForbidden();
+
+        $student = User::factory()->create(['role' => UserRole::Student]);
+        $this->actingAs($student)->get($print($first))->assertForbidden();
+    }
+
     private function createAssessmentPeriod(AcademicYear $year, string $code, string $name, int $sequence): AssessmentPeriod
     {
         return AssessmentPeriod::create([
