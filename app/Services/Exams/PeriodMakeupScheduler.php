@@ -250,6 +250,7 @@ class PeriodMakeupScheduler
         $detached = $retake ? collect() : ExamAttemptReset::query()->whereNull('exam_assignment_id')
             ->whereIn('snapshot->deleted_schedule->assessment_subject_id', $componentIds)
             ->withCasts(['deleted_schedule' => 'array'])->get(['snapshot->deleted_schedule as deleted_schedule'])
+            ->toBase()
             ->mapToGroups(fn (ExamAttemptReset $reset) => [
                 $reset->deleted_schedule['assessment_subject_id'] => (int) ($reset->deleted_schedule['student_id'] ?? 0),
             ]);
