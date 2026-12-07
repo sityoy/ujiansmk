@@ -32,27 +32,27 @@ class ExamResultsByClassTest extends TestCase
         $year = AcademicYear::create(['name' => '2026/2027', 'starts_on' => '2026-07-01', 'ends_on' => '2027-06-30', 'is_active' => true]);
         $first = SchoolClass::create(['academic_year_id' => $year->id, 'name' => 'X-1', 'grade_level' => 10]);
         $second = SchoolClass::create(['academic_year_id' => $year->id, 'name' => 'X-2', 'grade_level' => 10]);
-        $period = $this->period($year, 'ujian-a', 'Periode Terpilih', 1);
-        $other = $this->period($year, 'ujian-b', 'Periode Lain', 2);
-        $empty = $this->period($year, 'ujian-c', 'Periode Tanpa Mapel', 3);
+        $period = $this->createAssessmentPeriod($year, 'ujian-a', 'Periode Terpilih', 1);
+        $other = $this->createAssessmentPeriod($year, 'ujian-b', 'Periode Lain', 2);
+        $empty = $this->createAssessmentPeriod($year, 'ujian-c', 'Periode Tanpa Mapel', 3);
         $math = Subject::create(['name' => 'Matematika', 'code' => 'MTK', 'is_active' => true]);
         $onlyOtherPeriod = Subject::create(['name' => 'Mapel Periode Lain', 'code' => 'MPB', 'is_active' => true]);
-        $session = $this->session($period, $first, $math);
-        $secondSession = $this->session($period, $second, $math);
-        $otherSession = $this->session($other, $first, $onlyOtherPeriod);
+        $session = $this->createExamSession($period, $first, $math);
+        $secondSession = $this->createExamSession($period, $second, $math);
+        $otherSession = $this->createExamSession($other, $first, $onlyOtherPeriod);
 
-        $included = $this->student($first, '00101', 'Peserta Periode A', $period);
-        $excluded = $this->student($first, '00102', 'Peserta Periode B', $other);
-        $legacy = $this->student($first, '00103', 'Peserta Historis', null);
-        $secondStudent = $this->student($second, '00104', 'Peserta Kelas Kedua', $period);
-        $pending = $this->student($first, '00105', 'Peserta Menunggu Koreksi', $period);
+        $included = $this->createReportStudent($first, '00101', 'Peserta Periode A', $period);
+        $excluded = $this->createReportStudent($first, '00102', 'Peserta Periode B', $other);
+        $legacy = $this->createReportStudent($first, '00103', 'Peserta Historis', null);
+        $secondStudent = $this->createReportStudent($second, '00104', 'Peserta Kelas Kedua', $period);
+        $pending = $this->createReportStudent($first, '00105', 'Peserta Menunggu Koreksi', $period);
 
-        $this->attempt($session, $included, 78.91);
-        $this->attempt($session, $excluded, 93.82);
-        $this->attempt($otherSession, $included, 92.73);
-        $this->attempt($session, $legacy, 70.64);
-        $this->attempt($secondSession, $secondStudent, 82.55);
-        $this->attempt($session, $pending, 91.46, GradingStatus::Pending);
+        $this->recordExamAttempt($session, $included, 78.91);
+        $this->recordExamAttempt($session, $excluded, 93.82);
+        $this->recordExamAttempt($otherSession, $included, 92.73);
+        $this->recordExamAttempt($session, $legacy, 70.64);
+        $this->recordExamAttempt($secondSession, $secondStudent, 82.55);
+        $this->recordExamAttempt($session, $pending, 91.46, GradingStatus::Pending);
 
         $this->actingAs($admin)->get(route('reports.exam-results.index'))->assertOk()
             ->assertSee('Cetak semua kelas')->assertSee('Unduh Excel per kelas')->assertDontSee('Periode Tanpa Mapel');
@@ -105,7 +105,7 @@ class ExamResultsByClassTest extends TestCase
         $this->actingAs($proctor)->get(route('reports.exam-results.print-all', [$period]))->assertForbidden();
     }
 
-    private function period(AcademicYear $year, string $code, string $name, int $sequence): AssessmentPeriod
+    private function createAssessmentPeriod(AcademicYear $year, string $code, string $name, int $sequence): AssessmentPeriod
     {
         return AssessmentPeriod::create([
             'academic_year_id' => $year->id, 'code' => $code, 'name' => $name, 'type' => 'aas',
@@ -114,7 +114,7 @@ class ExamResultsByClassTest extends TestCase
         ]);
     }
 
-    private function session(AssessmentPeriod $period, SchoolClass $class, Subject $subject): ExamSession
+    private function createExamSession(AssessmentPeriod $period, SchoolClass $class, Subject $subject): ExamSession
     {
         $component = AssessmentSubject::create([
             'assessment_period_id' => $period->id, 'school_class_id' => $class->id, 'subject_id' => $subject->id,
@@ -127,7 +127,7 @@ class ExamResultsByClassTest extends TestCase
         ]);
     }
 
-    private function student(SchoolClass $class, string $number, string $name, ?AssessmentPeriod $period): Student
+    private function createReportStudent(SchoolClass $class, string $number, string $name, ?AssessmentPeriod $period): Student
     {
         $user = User::factory()->create(['role' => UserRole::Student, 'must_change_password' => false]);
         $student = Student::create([
@@ -143,7 +143,7 @@ class ExamResultsByClassTest extends TestCase
         return $student;
     }
 
-    private function attempt(ExamSession $session, Student $student, float $score, GradingStatus $grading = GradingStatus::Automatic): void
+    private function recordExamAttempt(ExamSession $session, Student $student, float $score, GradingStatus $grading = GradingStatus::Automatic): void
     {
         $assignment = ExamAssignment::create([
             'assessment_subject_id' => $session->assessment_subject_id, 'student_id' => $student->id,
