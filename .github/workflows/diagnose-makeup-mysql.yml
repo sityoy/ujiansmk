@@ -1,0 +1,43 @@
+name: Periksa Wajib Susulan dengan MySQL
+on:
+  push:
+    branches: [diagnose/wajib-susulan-mysql]
+permissions:
+  contents: read
+jobs:
+  mysql:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: cbt_test
+          MYSQL_USER: cbt_test
+          MYSQL_PASSWORD: cbt_test_only
+          MYSQL_ROOT_PASSWORD: root_test_only
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping --host=localhost --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240
+        with:
+          php-version: '8.4'
+          extensions: dom, curl, libxml, mbstring, zip, pdo_mysql
+          coverage: none
+      - run: composer install --prefer-dist --no-interaction --no-progress
+      - run: cp .env.example .env && php artisan key:generate
+      - name: Uji penjadwalan dengan database sementara
+        env:
+          DB_CONNECTION: mysql
+          DB_HOST: '127.0.0.1'
+          DB_PORT: '3306'
+          DB_DATABASE: cbt_test
+          DB_USERNAME: cbt_test
+          DB_PASSWORD: cbt_test_only
+        run: php artisan test --filter 'test_period_makeup|test_makeup_recovers_missing_subject|test_force_deleted_unlinked_makeup|test_required_makeup_excludes_archived'
