@@ -7,6 +7,7 @@ use App\Enums\AssignmentStatus;
 use App\Enums\AttemptStatus;
 use App\Enums\ExamQuestionType;
 use App\Enums\PeriodStatus;
+use App\Enums\SessionStatus;
 use App\Enums\UserRole;
 use App\Http\Controllers\Controller;
 use App\Models\AcademicYear;
@@ -21,6 +22,7 @@ use App\Models\User;
 use App\Services\Reports\ExamResultFiles;
 use App\Services\Exams\ExamScoreCalculator;
 use Illuminate\Contracts\Database\Eloquent\Builder;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
@@ -30,6 +32,8 @@ use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class ExamResultController extends Controller
 {
+    private const CLASS_SCOPED_ROLES = [UserRole::Teacher, UserRole::Proctor];
+
     public function index(Request $request): View
     {
         $filters = $request->validate([
@@ -71,13 +75,31 @@ class ExamResultController extends Controller
             'assessmentTypes' => AssessmentType::cases(),
             'periodStatuses' => PeriodStatus::cases(),
             'filters' => $filters,
+            'canExportAll' => $user->role !== UserRole::Proctor,
         ]);
     }
 
-    public function print(Request $request, AssessmentPeriod $assessmentPeriod, SchoolClass $schoolClass): View
+    public function print(Request $request, AssessmentPeriod $assessmentPeriod, SchoolClass $schoolClass): View|RedirectResponse
     {
         $subjectId = $this->selectedSubjectId($request);
-        $data = $this->classReport($request->user(), $assessmentPeriod, $schoolClass, $subjectId, includeDetails: true);
+        $filters = $request->validate(['class_id' => ['nullable', 'integer', 'min:1']]);
+        $user = $request->user();
+
+        if (isset($filters['class_id']) && (int) $filters['class_id'] !== $schoolClass->id) {
+            $classId = (int) $filters['class_id'];
+            $class = $this->classesForPeriod($assessmentPeriod, $user, null)->firstWhere('id', $classId);
+            abort_if($class === null, in_array($user->role, self::CLASS_SCOPED_ROLES, true) ? 403 : 404);
+
+            if ($subjectId !== null && ! $this->visibleComponents($assessmentPeriod->assessmentSubjects()->getQuery(), $user)
+                ->where('school_class_id', $classId)->where('subject_id', $subjectId)->exists()) {
+                $subjectId = null;
+            }
+
+            return redirect()->route('reports.exam-results.print', [$assessmentPeriod, $class, 'subject_id' => $subjectId]);
+        }
+
+        $data = $this->classReport($user, $assessmentPeriod, $schoolClass, $subjectId, includeDetails: true);
+        $data['classOptions'] = $this->classesForPeriod($assessmentPeriod, $user, null);
 
         return view('reports.exam-results.print', $data);
     }
@@ -127,7 +149,7 @@ class ExamResultController extends Controller
             ->unique('id')
             ->sortBy('name', SORT_NATURAL | SORT_FLAG_CASE)
             ->values();
-        abort_if($classes->isEmpty(), $user->role === UserRole::Teacher ? 403 : 404);
+        abort_if($classes->isEmpty(), in_array($user->role, self::CLASS_SCOPED_ROLES, true) ? 403 : 404);
 
         return $classes;
     }
@@ -145,7 +167,7 @@ class ExamResultController extends Controller
             ->values();
         $subjects = $subjectId === null ? $options : $options->where('subject_id', $subjectId)->values();
 
-        abort_if($subjects->isEmpty(), $user->role === UserRole::Teacher ? 403 : 404);
+        abort_if($subjects->isEmpty(), in_array($user->role, self::CLASS_SCOPED_ROLES, true) ? 403 : 404);
 
         if ($includeDetails) {
             $subjects->load('questions:id,assessment_subject_id,question_type,points');
@@ -277,7 +299,9 @@ class ExamResultController extends Controller
 
     private function visibleComponents(Builder $query, User $user): Builder
     {
-        return $query->when($user->role === UserRole::Teacher,
-            fn (Builder $query) => $query->where('teacher_user_id', $user->id));
+        return $query
+            ->when($user->role === UserRole::Teacher, fn (Builder $components) => $components->where('teacher_user_id', $user->id))
+            ->when($user->role === UserRole::Proctor, fn (Builder $components) => $components->whereHas('examSessions',
+                fn (Builder $sessions) => $sessions->where('status', '!=', SessionStatus::Draft)));
     }
 }

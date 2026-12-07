@@ -316,12 +316,14 @@ Route::middleware(['auth', 'active'])->group(function (): void {
         });
 
     Route::prefix('reports/exam-results')
-        ->middleware('role:super_admin,committee,principal,teacher')
+        ->middleware('role:super_admin,committee,principal,teacher,proctor')
         ->name('reports.exam-results.')
         ->group(function (): void {
             Route::get('/', [ExamResultController::class, 'index'])->name('index');
-            Route::get('/{assessmentPeriod}/print-all', [ExamResultController::class, 'printAll'])->name('print-all');
-            Route::get('/{assessmentPeriod}/download', [ExamResultController::class, 'download'])->name('download');
+            Route::get('/{assessmentPeriod}/print-all', [ExamResultController::class, 'printAll'])
+                ->middleware('role:super_admin,committee,principal,teacher')->name('print-all');
+            Route::get('/{assessmentPeriod}/download', [ExamResultController::class, 'download'])
+                ->middleware('role:super_admin,committee,principal,teacher')->name('download');
             Route::get('/{assessmentPeriod}/{schoolClass}/print', [ExamResultController::class, 'print'])->name('print');
         });
 
