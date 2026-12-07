@@ -18,6 +18,7 @@ use App\Models\AssessmentSubject;
 use App\Models\Campus;
 use App\Models\DailyCheckin;
 use App\Models\ExamAssignment;
+use App\Models\ExamAttemptReset;
 use App\Models\ExamSession;
 use App\Models\SchoolClass;
 use App\Models\Student;
@@ -244,6 +245,58 @@ class StudentRosterPeriodTest extends TestCase
             ->assertSessionHas('period_makeup_result.subjects.'.$subject->id.'.already_scheduled', 4);
         $this->assertSame(4, $emptyComponent->assignments()->count());
         $this->assertSame(4, $source->assessmentSubject->assignments()->count());
+    }
+
+    public function test_makeup_recovers_eligible_student_when_another_student_has_a_detached_attempt(): void
+    {
+        $this->withoutVite();
+        $admin = User::factory()->create(['role' => UserRole::SuperAdmin]);
+        $this->actingAs($admin);
+        $year = AcademicYear::create([
+            'name' => '2026/2027', 'starts_on' => '2026-07-01', 'ends_on' => '2027-06-30', 'is_active' => true,
+        ]);
+        $class = SchoolClass::create(['academic_year_id' => $year->id, 'name' => 'X-1', 'grade_level' => 10]);
+        $subject = Subject::create(['code' => 'INF', 'name' => 'Informatika', 'is_active' => true]);
+        $campus = Campus::create([
+            'name' => 'Sekolah', 'latitude' => -6.2, 'longitude' => 106.8,
+            'radius_meters' => 100, 'max_accuracy_meters' => 50, 'is_active' => true,
+        ]);
+        $teacher = User::factory()->create(['role' => UserRole::Teacher]);
+        $source = $this->sessionForPeriod('A', $year, $class, $subject, $campus, $teacher);
+        $period = $source->assessmentSubject->assessmentPeriod;
+        $archived = $this->student($class, '401', 'Pernah mulai di jadwal yang dihapus');
+        $eligible = $this->student($class, '402', 'Belum pernah mulai');
+        foreach ([$archived, $eligible] as $student) {
+            $student->forceFill(['exam_period_restricted' => true])->save();
+            $student->examPeriods()->attach($period->id);
+        }
+        ExamAttemptReset::create([
+            'exam_assignment_id' => null, 'original_attempt_id' => 1000,
+            'performed_by_user_id' => $admin->id, 'reason' => 'Jadwal lama dihapus',
+            'snapshot' => ['deleted_schedule' => [
+                'assessment_subject_id' => (int) $source->assessment_subject_id,
+                'student_id' => $archived->id,
+            ]],
+        ]);
+
+        $this->travelTo($source->ends_at->copy()->addMinute());
+        $day = now()->addDay()->toDateString();
+        $route = route('scheduling.periods.makeup', $period);
+        $input = [
+            'campus_id' => $campus->id, 'makeup_mode' => 'required',
+            'makeup_starts_on' => $day, 'makeup_ends_on' => $day,
+            'makeup_start_time' => '08:00', 'makeup_end_time' => '14:00', 'makeup_status' => 'published',
+        ];
+
+        $this->post($route, $input)->assertRedirect()->assertSessionHasNoErrors()
+            ->assertSessionHas('period_makeup_result.message', '1 penugasan peserta dijadwalkan. 1 sesi susulan baru dibuat.');
+
+        $this->assertFalse($archived->examAssignments()->exists());
+        $assignment = $eligible->examAssignments()->sole();
+        $this->assertSame(SessionKind::Makeup, $assignment->examSession->kind);
+        $this->assertSame($source->id, $assignment->examSession->source_session_id);
+        $this->post($route, $input)->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertTrue($assignment->is($eligible->examAssignments()->sole()));
     }
 
     public function test_student_periods_can_be_replaced_without_losing_exam_history(): void
