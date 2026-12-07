@@ -91,7 +91,8 @@
                 <button type="submit">Tampilkan</button>
             </form>
         @endif
-        <x-print-actions :filename="$filename" landscape :margin="10" />
+        @php($printFilename = 'rekap-nilai-ujian-inti'.($selectedSubject ? '-'.str($selectedSubject->name)->slug() : '').'-'.$filename)
+        <x-print-actions :filename="$printFilename" landscape :margin="10" />
     </div>
 
     <main class="screen-results report-sheet" aria-labelledby="screen-results-title">

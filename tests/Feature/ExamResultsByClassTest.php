@@ -10,6 +10,7 @@ use App\Enums\UserRole;
 use App\Models\AcademicYear;
 use App\Models\AssessmentPeriod;
 use App\Models\AssessmentSubject;
+use App\Models\Campus;
 use App\Models\ExamAssignment;
 use App\Models\ExamAttempt;
 use App\Models\ExamSession;
@@ -120,8 +121,12 @@ class ExamResultsByClassTest extends TestCase
             'assessment_period_id' => $period->id, 'school_class_id' => $class->id, 'subject_id' => $subject->id,
         ]);
 
+        $campus = Campus::firstOrCreate(['name' => 'Kampus Uji'], [
+            'latitude' => -6.2, 'longitude' => 106.8, 'radius_meters' => 100, 'max_accuracy_meters' => 50, 'is_active' => true,
+        ]);
+
         return ExamSession::create([
-            'assessment_subject_id' => $component->id, 'room_name' => 'Ruang ujian', 'kind' => 'regular',
+            'assessment_subject_id' => $component->id, 'campus_id' => $campus->id, 'room_name' => 'Ruang ujian', 'kind' => 'regular',
             'status' => 'closed', 'starts_at' => '2026-12-05 08:00:00', 'ends_at' => '2026-12-05 09:00:00',
             'duration_minutes' => 60,
         ]);
@@ -152,7 +157,7 @@ class ExamResultsByClassTest extends TestCase
 
         ExamAttempt::create([
             'exam_assignment_id' => $assignment->id, 'status' => AttemptStatus::Submitted, 'started_at' => $session->starts_at,
-            'submitted_at' => $session->ends_at, 'score' => $score, 'grading_status' => $grading,
+            'submitted_at' => $session->ends_at, 'device_session_hash' => str_repeat('b', 64), 'score' => $score, 'grading_status' => $grading,
         ]);
     }
 }
