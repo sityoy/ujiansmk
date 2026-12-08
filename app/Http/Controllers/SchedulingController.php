@@ -108,12 +108,12 @@ class SchedulingController extends Controller
                 ->get(),
             'components' => $components,
             'movableAssignments' => ExamAssignment::query()
-                ->with(['student.schoolClass', 'assessmentSubject.subject'])
-                ->whereIn('status', [AssignmentStatus::Scheduled, AssignmentStatus::Absent])
+                ->with(['student', 'assessmentSubject.subject', 'assessmentSubject.schoolClass', 'assessmentSubject.assessmentPeriod'])
+                ->awaitingMakeup()
                 ->orderByDesc('assigned_at')
                 ->get(),
             'makeupSessions' => ExamSession::query()
-                ->with(['assessmentSubject.subject', 'assessmentSubject.schoolClass'])
+                ->with(['assessmentSubject.subject', 'assessmentSubject.schoolClass', 'assessmentSubject.assessmentPeriod', 'campus'])
                 ->where('kind', SessionKind::Makeup)
                 ->where('ends_at', '>', now())
                 ->whereIn('status', [SessionStatus::Draft, SessionStatus::Published, SessionStatus::Active])
