@@ -90,7 +90,7 @@
                 @if ($sessions->contains('has_started_attempt', true))
                     <p class="mt-4 text-xs text-slate-400">Pengaturan jadwal terkunci setelah peserta mulai ujian.</p>
                 @else
-                <details class="mt-4 rounded-xl border border-white/10 p-3" @if($editingSessionId === $session->id) open @endif>
+                <details class="mt-4 rounded-xl border border-white/10 p-3" @if($editingSessionId === $session->id && !old('editing_required_makeup')) open @endif>
                     <summary class="cursor-pointer text-sm text-cyan-300">{{ $session->kind->value === 'makeup' ? 'Edit jadwal susulan semua rombel' : 'Edit jadwal semua rombel' }}</summary>
                     @if ($session->kind->value === 'makeup')
                         <p class="mt-2 text-xs text-slate-400">Ubah jenis susulan, waktu, lokasi, ruangan, atau status dalam satu kali simpan. Daftar peserta tetap mengikuti jadwal ini.</p>
@@ -101,6 +101,17 @@
                         <button class="rounded-lg bg-cyan-400 px-4 py-2.5 text-sm font-semibold text-slate-950">Simpan perubahan jadwal</button>
                     </form>
                 </details>
+                @endif
+                @if ($session->makeup_mode === \App\Enums\MakeupMode::Required && auth()->user()->role === \App\Enums\UserRole::SuperAdmin)
+                    <details class="mt-4 rounded-xl border border-cyan-400/30 p-3" @if($editingSessionId === $session->id && old('editing_required_makeup')) open @endif>
+                        <summary class="cursor-pointer text-sm font-semibold text-cyan-300">Edit paksa Wajib Susulan</summary>
+                        <p class="mt-2 text-xs text-slate-300">Atur jadwal baru untuk peserta di grup ini yang belum pernah mulai ujian. Peserta yang sedang atau sudah mengerjakan tetap di sesi asal.</p>
+                        <form method="POST" action="{{ route('scheduling.sessions.reschedule-required-makeup', $session) }}" class="mt-4 space-y-4">
+                            @csrf @method('PATCH')
+                            @include('scheduling.partials.session-fields', ['forceRequired' => true])
+                            <button type="submit" class="rounded-lg bg-cyan-400 px-4 py-2.5 text-sm font-semibold text-slate-950">Simpan jadwal baru Wajib Susulan</button>
+                        </form>
+                    </details>
                 @endif
                 <div class="mt-4 flex flex-wrap justify-between gap-3">
                     @if ($session->kind->value === 'regular' && $session->status->value !== 'closed')
