@@ -436,6 +436,92 @@ class SchedulingController extends Controller
         return back()->with('status', $message);
     }
 
+    public function rescheduleRequiredMakeup(Request $request, ExamSession $examSession): RedirectResponse
+    {
+        $request->merge(['editing_session' => $examSession->id, 'editing_required_makeup' => true]);
+        $request->validate([
+            'campus_id' => ['required', Rule::exists('campuses', 'id')->where('is_active', true)],
+            'status' => ['required', Rule::in([SessionStatus::Draft->value, SessionStatus::Published->value])],
+            'rooms' => ['nullable', 'array'],
+            'rooms.*' => ['nullable', 'string', 'max:100'],
+        ]);
+
+        [$destination, $count] = DB::transaction(function () use ($request, $examSession): array {
+            Campus::query()->where('is_active', true)->lockForUpdate()->findOrFail($request->integer('campus_id'));
+            $periodId = $examSession->assessmentSubject->assessment_period_id;
+            AssessmentPeriod::query()->lockForUpdate()->findOrFail($periodId);
+            $group = $examSession->scheduleGroup()->with('assessmentSubject')->orderBy('id')->lockForUpdate()->get();
+
+            abort_unless($group->contains('id', $examSession->id), 404);
+            if ($group->contains(fn (ExamSession $session) => $session->kind !== SessionKind::Makeup
+                || $session->makeup_mode !== MakeupMode::Required
+                || $session->assessmentSubject->assessment_period_id !== $periodId)) {
+                throw ValidationException::withMessages(['session' => 'Edit paksa hanya tersedia untuk grup Wajib Susulan.']);
+            }
+            SchoolClass::query()->whereKey($group->pluck('assessmentSubject.school_class_id'))
+                ->orderBy('id')->lockForUpdate()->get();
+
+            $pending = ExamAssignment::query()->whereIn('exam_session_id', $group->modelKeys())
+                ->matchesSessionComponent()->forActiveStudents($periodId)->awaitingRequiredMakeup()
+                ->orderBy('id')->lockForUpdate()->get();
+
+            if ($pending->isEmpty()) {
+                throw ValidationException::withMessages(['session' => 'Tidak ada peserta aktif yang belum pernah mulai ujian pada jadwal ini.']);
+            }
+
+            $pendingBySession = $pending->groupBy('exam_session_id');
+            $sessionsWithPending = $group->whereIn('id', $pendingBySession->keys());
+            $attributes = [];
+            foreach ($sessionsWithPending as $session) {
+                $data = clone $request;
+                $data->merge([
+                    'kind' => SessionKind::Makeup->value,
+                    'makeup_mode' => MakeupMode::Required->value,
+                    'source_session_id' => $session->source_session_id,
+                    'room_name' => $request->input('rooms.'.$session->assessment_subject_id, $session->room_name),
+                ]);
+                $attributes[$session->id] = $this->validatedSessionData(
+                    $data, $session->assessmentSubject, $session, keepUnlinkedRequired: true,
+                );
+            }
+
+            $window = reset($attributes);
+            if ($window['ends_at']->lte(now())) {
+                throw ValidationException::withMessages(['ends_at' => 'Waktu selesai jadwal baru harus melewati waktu sekarang.']);
+            }
+
+            if (ExamAssignment::query()->whereIn('student_id', $pending->pluck('student_id'))
+                ->whereNotIn('exam_session_id', $group->modelKeys())
+                ->whereIn('status', [AssignmentStatus::Scheduled, AssignmentStatus::Started])
+                ->whereHas('examSession', fn (Builder $sessions) => $sessions
+                    ->where('status', '!=', SessionStatus::Closed)
+                    ->where('starts_at', '<', $window['ends_at'])->where('ends_at', '>', $window['starts_at']))
+                ->exists()) {
+                throw ValidationException::withMessages(['starts_at' => 'Ada peserta yang mempunyai jadwal ujian lain pada waktu tersebut.']);
+            }
+
+            $groupId = (string) Str::uuid();
+            $firstDestination = null;
+            foreach ($sessionsWithPending as $session) {
+                $target = ExamSession::create($attributes[$session->id] + [
+                    'assessment_subject_id' => $session->assessment_subject_id,
+                    'schedule_group_id' => $groupId,
+                ]);
+                ExamAssignment::query()->whereKey($pendingBySession[$session->id]->pluck('id')->all())->update([
+                    'exam_session_id' => $target->id,
+                    'status' => AssignmentStatus::Scheduled,
+                    'assigned_at' => now(),
+                ]);
+                $firstDestination ??= $target->id;
+            }
+
+            return [$firstDestination, $pending->count()];
+        }, 3);
+
+        return redirect()->to(route('scheduling.index', ['schedule_section' => 'required', 'session_id' => $destination]).'#sesi-ujian')
+            ->with('status', "$count peserta Wajib Susulan dipindahkan ke jadwal baru. Pengerjaan dan riwayat sesi asal tetap tersimpan.");
+    }
+
     private function sessionRequestForClass(Request $request, AssessmentSubject $component, ?ExamSession $session = null): Request
     {
         $data = clone $request;
@@ -489,6 +575,7 @@ class SchedulingController extends Controller
         AssessmentSubject $component,
         ?ExamSession $currentSession = null,
         array $excludedSessionIds = [],
+        bool $keepUnlinkedRequired = false,
     ): array {
         $validated = $request->validate([
             'campus_id' => ['required', Rule::exists('campuses', 'id')->where('is_active', true)],
@@ -542,13 +629,15 @@ class SchedulingController extends Controller
         }
 
         if ($isMakeup) {
-            $editingUnlinkedSpecial = $sourceSession === null
+            $editingUnlinkedMakeup = $sourceSession === null
                 && $currentSession?->kind === SessionKind::Makeup
-                && $currentSession->makeup_mode === MakeupMode::Subject
                 && $currentSession->source_session_id === null
-                && ($validated['makeup_mode'] ?? MakeupMode::Subject->value) === MakeupMode::Subject->value;
+                && (($currentSession->makeup_mode === MakeupMode::Subject
+                        && ($validated['makeup_mode'] ?? MakeupMode::Subject->value) === MakeupMode::Subject->value)
+                    || ($keepUnlinkedRequired && $currentSession->makeup_mode === MakeupMode::Required
+                        && ($validated['makeup_mode'] ?? null) === MakeupMode::Required->value));
 
-            if (! $editingUnlinkedSpecial && (
+            if (! $editingUnlinkedMakeup && (
                 ! $sourceSession
                 || ($currentSession && $sourceSession->is($currentSession))
                 || $sourceSession->kind !== SessionKind::Regular

@@ -3,7 +3,9 @@
     $sourceOptions = $sourceSchedules->map(fn ($sources) => $session && ! $session->schedule_group_id
         ? $sources->firstWhere('assessment_subject_id', $session->assessment_subject_id)
         : $sources->first())->filter()->where('id', '!=', $session?->id);
-    $editingThisSession = $session?->kind->value === 'makeup' && (int) old('editing_session') === $session->id;
+    $forceRequired = $forceRequired ?? false;
+    $editingThisSession = $session?->kind->value === 'makeup' && (int) old('editing_session') === $session->id
+        && (bool) old('editing_required_makeup') === $forceRequired;
     $field = fn ($key, $default) => $editingThisSession ? old($key, $default) : $default;
     $sourceId = $field('source_session_id', $session?->source_session_id);
     $selectedSource = $allSessions->firstWhere('id', (int) $sourceId);
@@ -22,6 +24,7 @@
             @endforeach
         </select>
     </label>
+    @unless ($forceRequired)
     @if($session?->kind->value === 'makeup')
         <input type="hidden" name="kind" value="makeup">
     @else
@@ -42,6 +45,7 @@
             @endforeach
         </select>
     </label>
+    @endunless
     <label class="text-xs text-slate-400">Tanggal dan jam mulai
         <input type="datetime-local" name="starts_at" step="{{ $timeStep }}" value="{{ $field('starts_at', $formatDateInput($session?->starts_at)) }}" required class="mt-2 w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2.5 text-sm">
     </label>
@@ -55,12 +59,13 @@
     <label class="text-xs text-slate-400">Status
         <select name="status" required class="mt-2 w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2.5 text-sm">
             @foreach ($sessionStatuses as $status)
-                @if ($session || $status->value !== 'closed')
-                    <option value="{{ $status->value }}" @selected($field('status', $session?->status?->value) === $status->value)>{{ $statusLabels[$status->value] }}</option>
+                @if ($forceRequired ? in_array($status->value, ['draft', 'published'], true) : ($session || $status->value !== 'closed'))
+                    <option value="{{ $status->value }}" @selected($field('status', $forceRequired ? 'published' : $session?->status?->value) === $status->value)>{{ $statusLabels[$status->value] }}</option>
                 @endif
             @endforeach
         </select>
     </label>
+    @unless ($forceRequired)
     <label class="text-xs text-slate-400">Jadwal reguler sumber (khusus susulan)
         <select name="source_session_id" class="mt-2 w-full rounded-xl border border-white/10 bg-slate-950 px-3 py-2.5 text-sm">
             <option value="">Pilih sumber untuk sesi susulan</option>
@@ -69,6 +74,7 @@
             @endforeach
         </select>
     </label>
+    @endunless
 </div>
 <details class="rounded-xl border border-white/10 p-3">
     <summary class="cursor-pointer text-xs text-slate-400">Ruangan per rombel (opsional)</summary>

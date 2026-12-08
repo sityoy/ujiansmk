@@ -1657,6 +1657,65 @@ class GroupedSchedulingTest extends TestCase
         $this->assertFalse($component->assignments()->exists());
     }
 
+    public function test_force_edit_required_makeup_reschedules_only_participants_who_never_started(): void
+    {
+        [$components, $campus] = $this->makeComponents();
+        $this->post(route('scheduling.sessions.store'), $this->scheduleData($components[0], $campus))->assertSessionHasNoErrors();
+        $this->travelTo(now()->addDay()->setTime(8, 30));
+        $groupId = (string) \Illuminate\Support\Str::uuid();
+        $makeup = $components->take(3)->map(function (AssessmentSubject $component) use ($groupId): ExamSession {
+            $regular = $component->examSessions()->sole();
+            $session = $regular->replicate()->fill([
+                'kind' => SessionKind::Makeup, 'makeup_mode' => MakeupMode::Required,
+                'source_session_id' => $regular->id, 'schedule_group_id' => $groupId,
+                'starts_at' => '2026-11-12 08:00:00', 'ends_at' => '2026-11-12 09:15:00',
+            ]);
+            $session->save();
+            $regular->assignments()->update(['exam_session_id' => $session->id]);
+
+            return $session;
+        });
+        $working = $makeup[0]->assignments()->sole();
+        $working->update(['status' => AssignmentStatus::Started]);
+        $attempt = $working->attempt()->create([
+            'status' => AttemptStatus::InProgress, 'started_at' => now()->subMinutes(10),
+            'device_session_hash' => str_repeat('b', 64),
+        ]);
+        $pending = $makeup[1]->assignments()->sole();
+        $absent = $makeup[2]->assignments()->sole();
+        $absent->update(['status' => AssignmentStatus::Absent]);
+
+        $url = route('scheduling.sessions.reschedule-required-makeup', $makeup[0]);
+        $data = [
+            'campus_id' => $campus->id, 'status' => 'published',
+            'starts_at' => '2026-11-13T08:00', 'ends_at' => '2026-11-13T09:30',
+            'rooms' => [$pending->assessment_subject_id => 'Lab 2'],
+        ];
+        $admin = auth()->user();
+        $this->get(route('scheduling.index', ['session_id' => $makeup[0]->id]))->assertOk()
+            ->assertSee('Edit paksa Wajib Susulan')->assertSee($url, false);
+        $this->actingAs(User::factory()->create(['role' => UserRole::Committee]))->patch($url, $data)->assertForbidden();
+        $this->actingAs($admin)->patch($url, [...$data, 'ends_at' => '2026-11-12T07:00'])->assertSessionHasErrors('ends_at');
+        $this->patch($url, $data)->assertSessionHasNoErrors();
+
+        $pending->refresh();
+        $absent->refresh();
+        $this->assertSame($makeup[0]->id, $working->fresh()->exam_session_id);
+        $this->assertSame(AttemptStatus::InProgress, $attempt->fresh()->status);
+        $this->assertSame('2026-11-12 09:15', $makeup[0]->fresh()->ends_at->format('Y-m-d H:i'));
+        $this->assertNotSame($makeup[1]->id, $pending->exam_session_id);
+        $this->assertNotSame($pending->exam_session_id, $absent->exam_session_id);
+        $this->assertSame($pending->examSession->schedule_group_id, $absent->examSession->schedule_group_id);
+        $this->assertSame($makeup[1]->source_session_id, $pending->examSession->source_session_id);
+        $this->assertSame(MakeupMode::Required, $pending->examSession->makeup_mode);
+        $this->assertSame('Lab 2', $pending->examSession->room_name);
+        $this->assertEquals(90, $pending->examSession->duration_minutes);
+        $this->assertSame(AssignmentStatus::Scheduled, $absent->status);
+        $this->patch($url, $data)->assertSessionHasErrors('session');
+        $this->assertDatabaseCount('exam_assignments', 3);
+        $this->assertDatabaseCount('exam_sessions', 8);
+    }
+
     private function scheduleData(AssessmentSubject $component, Campus $campus): array
     {
         return [

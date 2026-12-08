@@ -184,6 +184,8 @@ Route::middleware(['auth', 'active'])->group(function (): void {
 
             Route::post('/sessions', [SchedulingController::class, 'storeSession'])->name('sessions.store');
             Route::patch('/sessions/{examSession}', [SchedulingController::class, 'updateSession'])->name('sessions.update');
+            Route::patch('/sessions/{examSession}/required-makeup', [SchedulingController::class, 'rescheduleRequiredMakeup'])
+                ->middleware('role:super_admin')->name('sessions.reschedule-required-makeup');
             Route::delete('/sessions/{examSession}', [SchedulingController::class, 'destroySession'])->name('sessions.destroy');
             Route::delete('/sessions/{examSession}/force', [SchedulingController::class, 'forceDestroyMakeup'])
                 ->middleware('role:super_admin')->name('sessions.force-destroy');
