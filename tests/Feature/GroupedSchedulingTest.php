@@ -823,9 +823,21 @@ class GroupedSchedulingTest extends TestCase
             $this->assertSame(0, $session->assignments()->count());
         }
         $assignment = $regular[2]->assignments()->firstOrFail();
+        $this->get(route('scheduling.index'))->assertOk()
+            ->assertSee('data-makeup-move', false)
+            ->assertSee('data-component="'.$assignment->assessment_subject_id.'"', false);
+
+        $groupId = $makeup[0]->schedule_group_id;
+        $makeup[0]->update(['schedule_group_id' => null]);
         $this->post(route('scheduling.makeup.move'), [
-            'assignment_id' => $assignment->id, 'makeup_session_id' => $makeup[2]->id,
-        ])->assertSessionHasNoErrors();
+            'assignment_id' => $assignment->id, 'makeup_session_id' => $makeup[0]->id,
+        ])->assertSessionHasErrors('exam_session');
+        $this->assertSame($regular[2]->id, $assignment->fresh()->exam_session_id);
+
+        $makeup[0]->update(['schedule_group_id' => $groupId]);
+        $this->post(route('scheduling.makeup.move'), [
+            'assignment_id' => $assignment->id, 'makeup_session_id' => $makeup[0]->id,
+        ])->assertRedirect()->assertSessionHasNoErrors();
         $this->assertSame($makeup[2]->id, $assignment->fresh()->exam_session_id);
         $this->assertDatabaseCount('exam_assignments', 3);
         $this->delete(route('scheduling.sessions.destroy', $makeup[0]))->assertSessionHasErrors('session');

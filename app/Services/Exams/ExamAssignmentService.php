@@ -51,15 +51,29 @@ class ExamAssignmentService
         }
 
         return DB::transaction(function () use ($assignment, $makeupSession): ExamAssignment {
-            $makeupSession = ExamSession::query()->lockForUpdate()->findOrFail($makeupSession->id);
-            if ($makeupSession->status === SessionStatus::Closed || $makeupSession->kind !== SessionKind::Makeup || now()->gte($makeupSession->ends_at)) {
+            $group = $makeupSession->scheduleGroup()->where('kind', SessionKind::Makeup)
+                ->orderBy('id')->lockForUpdate()->get();
+            $selected = $group->find($makeupSession->id);
+            if (! $selected || $selected->status === SessionStatus::Closed || now()->gte($selected->ends_at)) {
                 throw ValidationException::withMessages(['exam_session' => 'Sesi susulan tujuan harus belum berakhir dan belum ditutup.']);
             }
             $lockedAssignment = ExamAssignment::query()
                 ->lockForUpdate()
                 ->findOrFail($assignment->id);
 
+            $makeupSession = $selected;
+            if ($selected->assessment_subject_id !== $lockedAssignment->assessment_subject_id) {
+                $matching = $group->whereStrict('assessment_subject_id', $lockedAssignment->assessment_subject_id)
+                    ->whereStrict('makeup_mode', $selected->makeup_mode);
+                if ($matching->count() === 1) {
+                    $makeupSession = $matching->first();
+                }
+            }
+
             $this->assertMatchingSubject($lockedAssignment->assessmentSubject, $makeupSession);
+            if ($makeupSession->status === SessionStatus::Closed || now()->gte($makeupSession->ends_at)) {
+                throw ValidationException::withMessages(['exam_session' => 'Sesi susulan untuk kelas peserta sudah berakhir atau ditutup.']);
+            }
 
             if (! in_array($lockedAssignment->status, [AssignmentStatus::Scheduled, AssignmentStatus::Absent], true)
                 || $lockedAssignment->attempt()->exists()) {
@@ -82,7 +96,7 @@ class ExamAssignmentService
             ]);
 
             return $lockedAssignment->refresh();
-        });
+        }, 3);
     }
 
     private function assertMatchingSubject(

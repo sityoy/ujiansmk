@@ -207,23 +207,24 @@
 
     <section id="peserta-susulan" class="mt-6 rounded-3xl border border-amber-400/20 bg-amber-400/[0.05] p-6">
         <p class="text-xs font-semibold uppercase tracking-[0.18em] text-amber-300">06 · Peserta Susulan</p>
-        <h2 class="mt-2 text-xl font-semibold text-white">Pindahkan tanpa duplikasi data</h2>
-        <form method="POST" action="{{ route('scheduling.makeup.move') }}" class="mt-5 grid gap-3 lg:grid-cols-[1fr_1fr_auto]">
+        <h2 class="mt-2 text-xl font-semibold text-white">Pindahkan peserta ke sesi susulan</h2>
+        <form method="POST" action="{{ route('scheduling.makeup.move') }}" data-makeup-move class="mt-5 grid gap-3 lg:grid-cols-[1fr_1fr_auto]">
             @csrf
-            <select name="assignment_id" required class="rounded-xl border border-white/10 bg-slate-950/70 px-4 py-3 text-sm">
-                <option value="">Pilih peserta yang belum selesai</option>
+            <select name="assignment_id" aria-label="Peserta yang belum mulai" required class="rounded-xl border border-white/10 bg-slate-950/70 px-4 py-3 text-sm">
+                <option value="">Pilih peserta yang belum mulai</option>
                 @foreach ($movableAssignments as $assignment)
-                    <option value="{{ $assignment->id }}">{{ $assignment->student->full_name }} · {{ $assignment->assessmentSubject->subject->name }} · {{ $assignment->student->schoolClass->name }}</option>
+                    <option value="{{ $assignment->id }}" data-component="{{ $assignment->assessment_subject_id }}" data-current-session="{{ $assignment->exam_session_id }}" @selected((int) old('assignment_id') === $assignment->id)>{{ $assignment->student->full_name }} · {{ $assignment->assessmentSubject->schoolClass->name }} · {{ $assignment->assessmentSubject->subject->name }} · {{ $assignment->assessmentSubject->assessmentPeriod->code }}</option>
                 @endforeach
             </select>
-            <select name="makeup_session_id" required class="rounded-xl border border-white/10 bg-slate-950/70 px-4 py-3 text-sm">
+            <select name="makeup_session_id" aria-label="Sesi susulan tujuan" aria-describedby="makeup-move-feedback" required class="rounded-xl border border-white/10 bg-slate-950/70 px-4 py-3 text-sm">
                 <option value="">Pilih sesi susulan yang sesuai</option>
                 @foreach ($makeupSessions as $session)
-                    <option value="{{ $session->id }}">{{ $session->assessmentSubject->subject->name }} · {{ $session->assessmentSubject->schoolClass->name }} · {{ $session->formattedWindow() }}</option>
+                    <option value="{{ $session->id }}" data-component="{{ $session->assessment_subject_id }}" @selected((int) old('makeup_session_id') === $session->id)>{{ $session->assessmentSubject->schoolClass->name }} · {{ $session->assessmentSubject->subject->name }} · {{ $session->assessmentSubject->assessmentPeriod->code }} · {{ $session->formattedWindow() }} · {{ $session->campus->name }}</option>
                 @endforeach
             </select>
-            <button class="rounded-xl bg-amber-400 px-5 py-3 text-sm font-semibold text-slate-950">Pindahkan ke susulan</button>
+            <button type="submit" class="rounded-xl bg-amber-400 px-5 py-3 text-sm font-semibold text-slate-950 disabled:opacity-50">Pindahkan ke susulan</button>
+            <p id="makeup-move-feedback" data-makeup-move-feedback role="status" class="text-sm text-amber-200 lg:col-span-3"></p>
         </form>
     </section>
-    <script src="{{ asset('js/exam-scheduling.js') }}?v=3" defer></script>
+    <script src="{{ asset('js/exam-scheduling.js') }}?v=4" defer></script>
 @endsection

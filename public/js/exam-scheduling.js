@@ -40,3 +40,32 @@ document.querySelectorAll('[data-session-window]').forEach(windowFields => {
     end.addEventListener('input', updateDuration);
     updateDuration();
 });
+
+document.querySelectorAll('[data-makeup-move]').forEach(form => {
+    const participant = form.querySelector('[name="assignment_id"]');
+    const destination = form.querySelector('[name="makeup_session_id"]');
+    const feedback = form.querySelector('[data-makeup-move-feedback]');
+    const move = form.querySelector('[type="submit"]');
+    const [placeholder, ...sessions] = destination.options;
+
+    function updateDestinations(keepSelection = false) {
+        const selected = participant.selectedOptions[0];
+        const previous = keepSelection ? destination.value : '';
+        const compatible = selected?.value
+            ? sessions.filter(session => session.dataset.component === selected.dataset.component
+                && session.value !== selected.dataset.currentSession)
+            : [];
+
+        destination.replaceChildren(placeholder, ...compatible);
+        destination.value = compatible.some(session => session.value === previous) ? previous : '';
+        destination.disabled = compatible.length === 0;
+        move.disabled = destination.value === '';
+        feedback.textContent = selected?.value
+            ? (compatible.length === 0 ? 'Belum ada sesi susulan lain untuk kelas, mapel, dan periode peserta ini.' : '')
+            : 'Pilih peserta untuk melihat sesi susulan yang sesuai.';
+    }
+
+    participant.addEventListener('change', () => updateDestinations());
+    destination.addEventListener('change', () => { move.disabled = destination.value === ''; });
+    updateDestinations(true);
+});
