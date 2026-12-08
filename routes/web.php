@@ -175,6 +175,8 @@ Route::middleware(['auth', 'active'])->group(function (): void {
             Route::patch('/periods/{assessmentPeriod}', [SchedulingController::class, 'updatePeriod'])->name('periods.update');
             Route::patch('/periods/{assessmentPeriod}/status', [SchedulingController::class, 'updatePeriodStatus'])->name('periods.status');
             Route::post('/periods/{assessmentPeriod}/makeup', [SchedulingController::class, 'schedulePeriodMakeup'])->name('periods.makeup');
+            Route::patch('/periods/{assessmentPeriod}/required-makeup', [SchedulingController::class, 'reschedulePeriodRequiredMakeup'])
+                ->middleware('role:super_admin')->name('periods.required-makeup.update');
             Route::delete('/periods/{assessmentPeriod}', [SchedulingController::class, 'destroyPeriod'])->name('periods.destroy');
 
             Route::post('/components', [SchedulingController::class, 'storeComponent'])->name('components.store');
