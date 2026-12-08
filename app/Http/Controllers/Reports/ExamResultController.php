@@ -101,23 +101,20 @@ class ExamResultController extends Controller
         $data = $this->classReport($user, $assessmentPeriod, $schoolClass, $subjectId, includeDetails: true);
         $data['classOptions'] = $this->classesForPeriod($assessmentPeriod, $user, null);
 
-        return view('reports.exam-results.print', $data);
+        return view('reports.exam-results.print', $data + $this->printContext());
     }
 
     public function printAll(Request $request, AssessmentPeriod $assessmentPeriod): View
     {
         $subjectId = $this->selectedSubjectId($request);
         $user = $request->user();
-        $school = SchoolProfile::query()->first();
         $reports = $this->classesForPeriod($assessmentPeriod, $user, $subjectId)
-            ->map(fn (SchoolClass $class) => $this->classReport($user, $assessmentPeriod, $class, $subjectId));
+            ->map(fn (SchoolClass $class) => $this->classReport($user, $assessmentPeriod, $class, $subjectId, includeDetails: true));
 
         return view('reports.exam-results.print-all', [
             'period' => $assessmentPeriod->loadMissing('academicYear'),
             'reports' => $reports,
-            'school' => $school,
-            'letterheadData' => SchoolProfile::letterheadData($school),
-        ]);
+        ] + $this->printContext());
     }
 
     public function download(Request $request, AssessmentPeriod $assessmentPeriod, ExamResultFiles $files): BinaryFileResponse
@@ -255,8 +252,6 @@ class ExamResultController extends Controller
 
         $subjectGroups = $includeDetails ? $this->subjectGroups($subjects, $componentsBySubject) : [];
 
-        $school = $includeDetails ? SchoolProfile::query()->first() : null;
-
         return [
             'period' => $assessmentPeriod->loadMissing('academicYear'),
             'filename' => 'hasil-ujian-'.Str::slug($assessmentPeriod->code).'-'.Str::slug($schoolClass->name).'-'.$schoolClass->id
@@ -269,8 +264,17 @@ class ExamResultController extends Controller
             'isTeacher' => $user->role === UserRole::Teacher,
             'printColumns' => array_intersect_key($this->scoreColumnLabels(), array_replace([], ...array_column($subjectGroups, 'columns'))),
             'rows' => $rows,
+        ];
+    }
+
+    private function printContext(): array
+    {
+        $school = SchoolProfile::query()->first();
+
+        return [
             'school' => $school,
-            'letterheadData' => $includeDetails ? SchoolProfile::letterheadData($school) : null,
+            'letterheadData' => SchoolProfile::letterheadData($school),
+            'scoreNote' => 'Rata-rata memakai nilai akhir yang tersedia pada rekap ini. Peringkat muncul setelah nilai akhir semua mapel yang ditampilkan lengkap.',
         ];
     }
 

@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Enums\AssignmentStatus;
 use App\Enums\AttemptStatus;
+use App\Enums\ExamQuestionType;
 use App\Enums\GradingStatus;
 use App\Enums\PeriodStatus;
 use App\Enums\UserRole;
@@ -65,7 +66,8 @@ class ExamResultsByClassTest extends TestCase
         $this->get(route('reports.exam-results.print-all', [$empty]))->assertNotFound();
         $this->get(route('reports.exam-results.print-all', [$period]))->assertOk()
             ->assertSee('aria-label="Kelas X-1"', false)->assertSee('aria-label="Kelas X-2"', false)
-            ->assertSee('Peserta Kelas Kedua')->assertDontSee('Peserta Periode B');
+            ->assertSee('Wali Kelas')->assertSee('78,91')->assertSee('82,55')->assertSee('Peserta Kelas Kedua')
+            ->assertDontSee('91,46')->assertDontSee('Peserta Periode B')->assertDontSee('Mapel Periode Lain');
         $this->get(route('reports.exam-results.print-all', [$period, 'subject_id' => $onlyOtherPeriod->id]))->assertNotFound();
 
         $download = $this->get(route('reports.exam-results.download', [$period]))->assertOk()
@@ -104,6 +106,46 @@ class ExamResultsByClassTest extends TestCase
         $this->actingAs($teacher)->get(route('reports.exam-results.download', [$period]))->assertForbidden();
         $proctor = User::factory()->create(['role' => UserRole::Proctor, 'must_change_password' => false]);
         $this->actingAs($proctor)->get(route('reports.exam-results.print-all', [$period]))->assertForbidden();
+    }
+
+    public function test_grading_staff_filter_by_subject_and_return_to_it_after_saving(): void
+    {
+        $this->withoutVite();
+        $year = AcademicYear::create(['name' => '2026/2027', 'starts_on' => '2026-07-01', 'ends_on' => '2027-06-30', 'is_active' => true]);
+        $class = SchoolClass::create(['academic_year_id' => $year->id, 'name' => 'X-1', 'grade_level' => 10]);
+        $period = $this->createAssessmentPeriod($year, 'ujian-koreksi', 'Periode Koreksi', 1);
+        $math = Subject::create(['name' => 'Matematika', 'code' => 'MTK', 'is_active' => true]);
+        $language = Subject::create(['name' => 'Bahasa Indonesia', 'code' => 'BHS', 'is_active' => true]);
+        $mathSession = $this->createExamSession($period, $class, $math);
+        $languageSession = $this->createExamSession($period, $class, $language);
+        $student = $this->createReportStudent($class, '1001', 'Peserta Matematika', $period);
+        $other = $this->createReportStudent($class, '1002', 'Peserta Bahasa', $period);
+        $attempt = $this->recordExamAttempt($mathSession, $student, 0, GradingStatus::Pending);
+        $this->recordExamAttempt($languageSession, $other, 0, GradingStatus::Pending);
+        $question = $mathSession->assessmentSubject->questions()->create([
+            'position' => 1, 'question_type' => ExamQuestionType::ShortAnswer,
+            'question_text' => 'Tuliskan hasil pengurangan 1 dengan 1.', 'points' => 10,
+        ]);
+        $attempt->answers()->create(['exam_question_id' => $question->id, 'answer' => '0']);
+        $filters = ['assessment_period_id' => $period->id, 'school_class_id' => $class->id, 'subject_id' => $math->id,
+            'page' => 1, 'per_page' => 15];
+        $detail = route('grading.show', [$attempt, ...$filters]);
+        $save = route('grading.update', [$attempt, ...$filters]);
+        $back = route('grading.index', $filters).'#daftar-koreksi';
+
+        foreach ([UserRole::SuperAdmin, UserRole::Committee, UserRole::Principal] as $role) {
+            $grader = User::factory()->create(['role' => $role, 'must_change_password' => false]);
+            $this->actingAs($grader)->get(route('grading.index', $filters))->assertOk()
+                ->assertSee('name="subject_id"', false)->assertSee($detail)
+                ->assertSee('Peserta Matematika')->assertDontSee('Peserta Bahasa');
+            $this->get($detail)->assertOk()->assertSee($save)->assertSee($back)
+                ->assertDontSee('Tidak dijawab / dikerjakan manual di luar sistem');
+            $this->put($save, ['scores' => [$question->id => 8]])->assertRedirect($back)->assertSessionHasNoErrors();
+            $this->assertSame($grader->id, $attempt->answers()->where('exam_question_id', $question->id)->sole()->graded_by_user_id);
+        }
+        $this->get(route('grading.index', ['subject_id' => $math->id, 'page' => 9]))
+            ->assertRedirect(route('grading.index', ['subject_id' => $math->id, 'page' => 1, 'per_page' => 10]).'#daftar-koreksi');
+        $this->actingAs($student->user)->get($detail)->assertForbidden();
     }
 
     public function test_class_picker_keeps_the_period_and_uses_each_roles_access(): void
@@ -200,14 +242,14 @@ class ExamResultsByClassTest extends TestCase
         return $student;
     }
 
-    private function recordExamAttempt(ExamSession $session, Student $student, float $score, GradingStatus $grading = GradingStatus::Automatic): void
+    private function recordExamAttempt(ExamSession $session, Student $student, float $score, GradingStatus $grading = GradingStatus::Automatic): ExamAttempt
     {
         $assignment = ExamAssignment::create([
             'assessment_subject_id' => $session->assessment_subject_id, 'student_id' => $student->id,
             'exam_session_id' => $session->id, 'status' => AssignmentStatus::Completed, 'assigned_at' => $session->starts_at,
         ]);
 
-        ExamAttempt::create([
+        return ExamAttempt::create([
             'exam_assignment_id' => $assignment->id, 'status' => AttemptStatus::Submitted, 'started_at' => $session->starts_at,
             'submitted_at' => $session->ends_at, 'device_session_hash' => str_repeat('b', 64), 'score' => $score, 'grading_status' => $grading,
         ]);

@@ -377,7 +377,7 @@ Route::middleware(['auth', 'active'])->group(function (): void {
         });
 
     Route::prefix('grading')
-        ->middleware('role:super_admin,committee,teacher')
+        ->middleware('role:super_admin,committee,principal,teacher')
         ->name('grading.')
         ->group(function (): void {
             Route::get('/', [ExamGradingController::class, 'index'])->name('index');

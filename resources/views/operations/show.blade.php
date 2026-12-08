@@ -97,7 +97,8 @@
                                 <p data-progress-score>{{ $attempt?->score ?? '—' }}</p>
                                 @if ($attempt && $attempt->grading_status->value !== 'automatic')
                                     <p class="mt-1 text-xs {{ $attempt->grading_status->value === 'graded' ? 'text-emerald-300' : 'text-amber-300' }}">{{ $attempt->grading_status->label() }}</p>
-                                    @if (in_array(auth()->user()->role->value, ['super_admin', 'committee', 'teacher'], true))
+                                    @if ($attempt->status === \App\Enums\AttemptStatus::Submitted
+                                        && in_array(auth()->user()->role->value, ['super_admin', 'committee', 'principal', 'teacher'], true))
                                         <a href="{{ route('grading.show', $attempt) }}" class="mt-2 inline-flex text-xs text-violet-300">Buka koreksi →</a>
                                     @endif
                                 @endif

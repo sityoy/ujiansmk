@@ -100,6 +100,8 @@
                                     @can('author-trial-questions')
                                     <a href="{{ route('trial-question-banks.index') }}" class="block rounded-lg px-3 py-2.5 {{ request()->routeIs('trial-question-banks.*') ? 'bg-cyan-400 text-slate-950 font-semibold' : 'text-slate-400 hover:bg-white/5 hover:text-white' }}">Bank soal uji coba</a>
                                     @endcan
+                                @endif
+                                @if (in_array($currentRole, ['super_admin', 'committee', 'principal', 'teacher'], true))
                                     <a href="{{ route('grading.index') }}" class="block rounded-lg px-3 py-2.5 {{ request()->routeIs('grading.*') ? 'bg-cyan-400 text-slate-950 font-semibold' : 'text-slate-400 hover:bg-white/5 hover:text-white' }}">Koreksi jawaban</a>
                                 @endif
                                 <a href="{{ route('operations.index') }}" class="block rounded-lg px-3 py-2.5 {{ request()->routeIs('operations.*') && !request()->routeIs('operations.security-settings.*') ? 'bg-cyan-400 text-slate-950 font-semibold' : 'text-slate-400 hover:bg-white/5 hover:text-white' }}">Pemantauan peserta</a>

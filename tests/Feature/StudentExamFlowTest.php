@@ -1623,7 +1623,7 @@ class StudentExamFlowTest extends TestCase
         $gradePage = route('grading.show', [$attempt, ...$filters]);
         $this->get(route('grading.index', $filters))->assertOk()->assertSee($gradePage);
         $this->get(route('grading.index', ['q' => 'Informatika']))->assertOk()
-            ->assertSee('Peserta Uji')->assertDontSee('Matematika');
+            ->assertSee('Peserta Uji')->assertDontSee('Matematika · '.$component->schoolClass->name);
         $this->get(route('grading.index', ['q' => 'S-001']))->assertOk()
             ->assertSee('Peserta Uji')->assertDontSee('Peserta Lain');
 

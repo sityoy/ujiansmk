@@ -15,9 +15,8 @@
             'essay' => 'Nilai Esai',
             \App\Services\Exams\ExamScoreCalculator::COMBINED_WRITTEN => 'Nilai Tertulis Gabungan',
         ];
-        $listUrl = route('grading.index', request()->only(
-            'q', 'academic_year_id', 'assessment_period_id', 'type', 'school_class_id', 'grading_status', 'page', 'per_page',
-        )).'#daftar-koreksi';
+        $listUrl = route('grading.index', $returnFilters).'#daftar-koreksi';
+        $finalScore = $attempt->reportableScore();
         $writtenTypes = $questions->pluck('question_type')->unique()->values();
         $directLabel = match ($writtenTypes->count()) {
             0 => 'Nilai Esai langsung',
@@ -42,7 +41,8 @@
             @endforeach
             <div class="rounded-2xl border border-emerald-400/20 bg-slate-950/40 p-4">
                 <p class="text-xs text-slate-400">Nilai akhir</p>
-                <p data-grading-total class="mt-2 font-semibold text-emerald-300">{{ $attempt->score === null ? 'Menunggu koreksi' : number_format((float) $attempt->score, 2, ',', '.') }}</p>
+                <p data-grading-total class="mt-2 font-semibold text-emerald-300">{{ $finalScore === null ? 'Menunggu koreksi' : number_format((float) $finalScore, 2, ',', '.') }}</p>
+                <p data-grading-status class="mt-1 text-xs text-slate-400">{{ $attempt->grading_status->label() }}</p>
             </div>
         </div>
         <p class="mt-4 text-xs leading-5 text-slate-400">
@@ -54,7 +54,7 @@
         </p>
     </section>
 
-    <form method="POST" action="{{ route('grading.update', $attempt) }}" class="mt-6 space-y-4" data-grading-form>
+    <form method="POST" action="{{ route('grading.update', [$attempt, ...$returnFilters]) }}" class="mt-6 space-y-4" data-grading-form>
         @csrf @method('PUT')
         @forelse ($questions as $question)
             @php($answer = $answers->get($question->id))
@@ -66,7 +66,7 @@
                 <x-question-prompt :question="$question" class="mt-3" />
                 <div class="mt-4 rounded-xl border border-white/10 bg-slate-950/60 p-4">
                     <p class="text-xs text-slate-500">Jawaban siswa</p>
-                    <p class="mt-2 whitespace-pre-line text-sm leading-7 {{ $answer?->answer ? 'text-slate-200' : 'text-amber-300' }}">{{ $answer?->answer ?: 'Tidak dijawab / dikerjakan manual di luar sistem' }}</p>
+                    <p class="mt-2 whitespace-pre-line text-sm leading-7 {{ filled($answer?->answer) ? 'text-slate-200' : 'text-amber-300' }}">{{ filled($answer?->answer) ? $answer->answer : 'Tidak dijawab / dikerjakan manual di luar sistem' }}</p>
                 </div>
                 <label class="mt-4 block text-xs text-slate-400">Nilai soal
                     <input type="number" name="scores[{{ $question->id }}]" value="{{ old('scores.'.$question->id, $answer?->points_awarded) }}" min="0" max="{{ $question->points }}" step="0.01" class="mt-2 w-40 rounded-xl border border-white/10 bg-slate-950 px-4 py-3 text-sm text-white">
@@ -92,5 +92,7 @@
         <p data-grading-feedback role="status" class="min-h-5 text-sm text-slate-400"></p>
         <a href="{{ $listUrl }}" class="inline-flex text-sm font-semibold text-violet-300">← Kembali ke daftar koreksi</a>
     </form>
-    <script src="{{ asset('js/grading-form.js') }}" defer></script>
+    @unless ($returnAfterSaving)
+        <script src="{{ asset('js/grading-form.js') }}" defer></script>
+    @endunless
 @endsection
