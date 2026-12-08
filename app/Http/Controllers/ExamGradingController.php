@@ -10,8 +10,10 @@ use App\Models\AcademicYear;
 use App\Models\AssessmentPeriod;
 use App\Models\ExamAttempt;
 use App\Models\SchoolClass;
+use App\Models\Subject;
 use App\Services\Exams\ExamGradingService;
 use App\Services\Exams\ExamScoreCalculator;
+use App\Support\TablePagination;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -20,16 +22,23 @@ use Illuminate\View\View;
 
 class ExamGradingController extends Controller
 {
-    public function index(Request $request): View
+    private function filterRules(): array
     {
-        $filters = $request->validate([
+        return [
             'q' => ['nullable', 'string', 'max:100'],
             'academic_year_id' => ['nullable', 'integer', 'exists:academic_years,id'],
             'assessment_period_id' => ['nullable', 'integer', 'exists:assessment_periods,id'],
             'type' => ['nullable', Rule::enum(AssessmentType::class)],
             'school_class_id' => ['nullable', 'integer', 'exists:school_classes,id'],
+            'subject_id' => ['nullable', 'integer', 'exists:subjects,id'],
             'grading_status' => ['nullable', Rule::in(array_map(fn (GradingStatus $status): string => $status->value, GradingStatus::cases()))],
-        ]);
+        ];
+    }
+
+    public function index(Request $request): View|RedirectResponse
+    {
+        $filters = $request->validate($this->filterRules());
+        $teacherId = $request->user()->role === UserRole::Teacher ? $request->user()->id : null;
 
         $attempts = ExamAttempt::query()
             ->with([
@@ -59,11 +68,21 @@ class ExamGradingController extends Controller
                 ->whereHas('assignment.assessmentSubject.assessmentPeriod', fn ($period) => $period->where('type', $type)))
             ->when($filters['school_class_id'] ?? null, fn ($query, $class) => $query
                 ->whereHas('assignment.assessmentSubject', fn ($component) => $component->where('school_class_id', $class)))
+            ->when($filters['subject_id'] ?? null, fn ($query, $subject) => $query
+                ->whereHas('assignment.assessmentSubject', fn ($component) => $component->where('subject_id', $subject)))
             ->when($filters['grading_status'] ?? null, fn ($query, $status) => $query->where('grading_status', $status));
 
-        if ($request->user()->role === UserRole::Teacher) {
+        if ($teacherId !== null) {
             $attempts->whereHas('assignment.assessmentSubject', fn ($query) => $query
-                ->where('teacher_user_id', $request->user()->id));
+                ->where('teacher_user_id', $teacherId));
+        }
+
+        $attempts = $attempts->latest('submitted_at')->orderByDesc('id')->paginateForDisplay();
+        if ($attempts->currentPage() > $attempts->lastPage()) {
+            return redirect(route('grading.index', $filters + [
+                'page' => $attempts->lastPage(),
+                'per_page' => TablePagination::selected(),
+            ]).'#daftar-koreksi');
         }
 
         $periodOptions = AssessmentPeriod::query()
@@ -74,9 +93,12 @@ class ExamGradingController extends Controller
             ->get();
 
         return view('grading.index', [
-            'attempts' => $attempts->latest('submitted_at')->paginateForDisplay()->withQueryString(),
+            'attempts' => $attempts,
             'academicYears' => AcademicYear::query()->orderByDesc('starts_on')->get(),
             'periodOptions' => $periodOptions,
+            'subjectOptions' => Subject::query()->whereHas('assessmentSubjects', fn ($component) => $component
+                ->when($teacherId !== null, fn ($query) => $query->where('teacher_user_id', $teacherId)))
+                ->orderBy('name')->get(['id', 'code', 'name']),
             'classOptions' => SchoolClass::query()
                 ->with('academicYear')
                 ->when($request->user()->role === UserRole::Teacher, fn ($query) => $query
@@ -103,6 +125,8 @@ class ExamGradingController extends Controller
             'answers' => $answers,
             'componentScores' => $this->componentScores($attempt, $calculator),
             'manualLimit' => $calculator->manualLimit($questions),
+            'returnFilters' => $this->returnFilters($request, $attempt),
+            'returnAfterSaving' => $request->user()->role !== UserRole::Teacher,
         ]);
     }
 
@@ -113,6 +137,7 @@ class ExamGradingController extends Controller
         ExamScoreCalculator $calculator,
     ): RedirectResponse|JsonResponse {
         $this->authorizeGrader($request, $attempt);
+        $returnFilters = $this->returnFilters($request, $attempt);
         $validated = $request->validate([
             'scores' => ['nullable', 'array'],
             'scores.*' => ['nullable', 'numeric', 'decimal:0,2', 'min:0'],
@@ -134,11 +159,26 @@ class ExamGradingController extends Controller
             return response()->json([
                 'message' => $message,
                 'score' => $final,
+                'grading_status' => $graded->grading_status->label(),
                 'components' => $this->componentScores($graded, $calculator),
             ]);
         }
 
-        return redirect()->route('grading.index')->with('status', $message);
+        return redirect(route('grading.index', $returnFilters).($returnFilters === [] ? '' : '#daftar-koreksi'))
+            ->with('status', $message);
+    }
+
+    private function returnFilters(Request $request, ExamAttempt $attempt): array
+    {
+        $filters = $request->validate($this->filterRules() + [
+            'page' => ['nullable', 'integer', 'min:1'],
+            'per_page' => ['nullable', Rule::in(array_keys(TablePagination::OPTIONS))],
+        ]);
+        if ($request->user()->role !== UserRole::Teacher) {
+            $filters['subject_id'] = $attempt->assignment->assessmentSubject->subject_id;
+        }
+
+        return array_filter($filters, fn ($value) => $value !== null && $value !== '');
     }
 
     private function componentScores(ExamAttempt $attempt, ExamScoreCalculator $calculator): array
