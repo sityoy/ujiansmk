@@ -19,6 +19,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 class PeriodMakeupScheduler
 {
@@ -227,6 +228,102 @@ class PeriodMakeupScheduler
         }, 3);
     }
 
+    /** @return array{participants: int, sessions: int, unchanged: int} */
+    public function rescheduleRequired(AssessmentPeriod $period, array $settings, User $actor): array
+    {
+        return DB::transaction(function () use ($period, $settings, $actor): array {
+            $campus = Campus::query()->where('is_active', true)->lockForUpdate()->findOrFail($settings['campus_id']);
+            $period = AssessmentPeriod::query()->lockForUpdate()->findOrFail($period->id);
+            $components = $period->assessmentSubjects()->with('subject:id,name')
+                ->when($settings['makeup_subject_id'] ?? null, fn (Builder $query, int $subject) => $query->where('subject_id', $subject))
+                ->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            SchoolClass::query()->whereKey($components->pluck('school_class_id'))
+                ->orderBy('id')->lockForUpdate()->get();
+
+            $sources = ExamSession::query()->whereIn('assessment_subject_id', $components->keys())
+                ->where('kind', SessionKind::Makeup)->where('makeup_mode', MakeupMode::Required)
+                ->with('sourceSession:id,ends_at')->withCount('assignments')
+                ->orderBy('id')->lockForUpdate()->get()->sortBy('starts_at');
+            $pending = ExamAssignment::query()->whereIn('exam_session_id', $sources->modelKeys())
+                ->matchesSessionComponent()->forActiveStudents($period->id)->awaitingRequiredMakeup()
+                ->orderBy('id')->lockForUpdate()->get();
+            $rosters = $pending->groupBy('exam_session_id');
+
+            $groups = $sources->whereIn('id', $rosters->keys())->groupBy(
+                fn (ExamSession $source) => ($source->schedule_group_id ?? 'session-'.$source->id).':'.$source->duration_minutes
+            );
+            $now = CarbonImmutable::now();
+            $first = CarbonImmutable::parse($settings['makeup_starts_on'].' '.$settings['makeup_start_time']);
+            $last = CarbonImmutable::parse($settings['makeup_ends_on'].' '.$settings['makeup_end_time']);
+            $status = SessionStatus::from($settings['makeup_status']);
+            $unplaced = array_fill_keys($pending->modelKeys(), true);
+            $result = ['participants' => 0, 'sessions' => 0, 'unchanged' => 0];
+
+            foreach ($groups as $group) {
+                $firstSession = $group->first();
+                $minutes = (int) $firstSession->duration_minutes;
+                $studentIds = $group->flatMap(fn (ExamSession $source) => $rosters[$source->id]->pluck('student_id'))->unique();
+                $availableFrom = max($now, $group->max(fn (ExamSession $source) => $source->sourceSession?->ends_at->toImmutable()))->ceilMinute();
+                $startsAt = $this->findStart(
+                    $first, $last, $availableFrom, $minutes, $studentIds, [], allowOverlap: false,
+                    ignoredAssignments: array_keys($unplaced),
+                );
+                if ($startsAt === null) {
+                    $subject = $components[$firstSession->assessment_subject_id]->subject->name;
+                    throw ValidationException::withMessages([
+                        'makeup_end_time' => "Tidak ada slot yang cukup untuk {$subject} ({$minutes} menit). Perluas rentang tanggal atau jam. Jadwal belum diubah.",
+                    ])->errorBag('requiredMakeupReschedule');
+                }
+
+                $endsAt = $startsAt->addMinutes($minutes);
+                $editInPlace = $group->every(fn (ExamSession $source) => $source->status !== SessionStatus::Closed
+                    && (int) $source->assignments_count === $rosters[$source->id]->count())
+                    && $firstSession->scheduleGroup()->count() === $group->count();
+                $newGroupId = (string) Str::uuid();
+                foreach ($group as $source) {
+                    $roster = $rosters[$source->id];
+                    foreach ($roster->modelKeys() as $id) {
+                        unset($unplaced[$id]);
+                    }
+                    $sameSchedule = $source->starts_at->eq($startsAt) && $source->ends_at->eq($endsAt)
+                        && $source->campus_id === $campus->id && $source->status === $status;
+                    if ($sameSchedule && $roster->every(fn (ExamAssignment $assignment) => $assignment->status === AssignmentStatus::Scheduled)) {
+                        $result['unchanged'] += $roster->count();
+
+                        continue;
+                    }
+
+                    $attributes = ['starts_at' => $startsAt, 'ends_at' => $endsAt, 'campus_id' => $campus->id, 'status' => $status];
+                    $target = $source;
+                    if (! $sameSchedule && ! $editInPlace) {
+                        $target = ExamSession::create($attributes + [
+                            'assessment_subject_id' => $source->assessment_subject_id,
+                            'source_session_id' => $source->source_session_id,
+                            'schedule_group_id' => $newGroupId,
+                            'kind' => SessionKind::Makeup,
+                            'makeup_mode' => MakeupMode::Required,
+                            'room_name' => $source->room_name,
+                            'duration_minutes' => $minutes,
+                        ]);
+                    } elseif (! $sameSchedule) {
+                        $source->update($attributes);
+                    }
+
+                    $moved = $this->place($source, $target, $roster, $actor, false);
+                    if ($moved !== $roster->count()) {
+                        throw ValidationException::withMessages([
+                            'makeup_end_time' => 'Daftar peserta berubah saat jadwal diproses. Muat ulang, lalu simpan kembali.',
+                        ])->errorBag('requiredMakeupReschedule');
+                    }
+                    $result['participants'] += $moved;
+                    $result['sessions']++;
+                }
+            }
+
+            return $result;
+        }, 3);
+    }
+
     private function missingAssignments(
         AssessmentPeriod $period,
         Collection $components,
@@ -294,6 +391,7 @@ class PeriodMakeupScheduler
         Collection $studentIds,
         array $sourceIds,
         bool $allowOverlap,
+        array $ignoredAssignments = [],
     ): ?CarbonImmutable {
         $opens = $firstStart->toTimeString();
         $closes = $lastEnd->toTimeString();
@@ -305,7 +403,7 @@ class PeriodMakeupScheduler
             return null;
         }
 
-        $busy = $this->overlappingSessions($earliest, $lastEnd, $studentIds, $sourceIds)
+        $busy = $this->overlappingSessions($earliest, $lastEnd, $studentIds, $sourceIds, $ignoredAssignments)
             ->orderBy('id')->lockForUpdate()->get(['starts_at', 'ends_at'])->sortBy('starts_at');
 
         // Prefer separate windows for the same student when the selected range has room.
@@ -338,11 +436,13 @@ class PeriodMakeupScheduler
         CarbonImmutable $end,
         Collection $studentIds,
         array $ignoredSessions,
+        array $ignoredAssignments = [],
     ): Builder {
         return ExamSession::query()->whereNotIn('id', $ignoredSessions)
             ->where('starts_at', '<', $end)->where('ends_at', '>', $start)
             ->where('status', '!=', SessionStatus::Closed)
             ->whereHas('assignments', fn (Builder $assignments) => $assignments
+                ->whereIntegerNotInRaw('exam_assignments.id', $ignoredAssignments)
                 ->whereIn('student_id', $studentIds)->whereIn('status', [AssignmentStatus::Scheduled, AssignmentStatus::Started]));
     }
 

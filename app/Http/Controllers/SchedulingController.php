@@ -102,7 +102,13 @@ class SchedulingController extends Controller
             'teachers' => User::query()->where('role', UserRole::Teacher)->where('is_active', true)->orderBy('name')->get(),
             'classes' => SchoolClass::query()->with('academicYear')->orderBy('name')->get(),
             'periods' => AssessmentPeriod::query()
-                ->with(['academicYear', 'assessmentSubjects:id,assessment_period_id,subject_id', 'assessmentSubjects.subject:id,code,name'])
+                ->with([
+                    'academicYear',
+                    'assessmentSubjects' => fn ($query) => $query->select('id', 'assessment_period_id', 'subject_id')
+                        ->withExists(['examSessions as has_required_makeup' => fn ($sessions) => $sessions
+                            ->where('kind', SessionKind::Makeup)->where('makeup_mode', MakeupMode::Required)]),
+                    'assessmentSubjects.subject:id,code,name',
+                ])
                 ->withCount('assessmentSubjects')
                 ->orderByDesc('starts_on')
                 ->get(),
@@ -818,7 +824,7 @@ class SchedulingController extends Controller
         }
 
         $settings = $request->validateWithBag('periodMakeup', [
-            'campus_id' => ['required', Rule::exists('campuses', 'id')->where('is_active', true)],
+            ...$this->periodMakeupWindowRules(),
             'makeup_mode' => ['required', Rule::enum(MakeupMode::class)],
             'makeup_subject_ids' => ['required_if:makeup_mode,subject', 'nullable', 'array', 'list', 'min:1'],
             'makeup_subject_ids.*' => [
@@ -826,11 +832,6 @@ class SchedulingController extends Controller
                 Rule::exists('assessment_subjects', 'subject_id')->where('assessment_period_id', $assessmentPeriod->id),
             ],
             'include_completed' => ['sometimes', 'boolean'],
-            'makeup_starts_on' => ['required', 'date_format:Y-m-d', 'after_or_equal:'.now()->toDateString()],
-            'makeup_ends_on' => ['required', 'date_format:Y-m-d', 'after_or_equal:makeup_starts_on'],
-            'makeup_start_time' => ['required', 'date_format:H:i'],
-            'makeup_end_time' => ['required', 'date_format:H:i', 'after:makeup_start_time'],
-            'makeup_status' => ['required', Rule::in([SessionStatus::Draft->value, SessionStatus::Published->value])],
         ], [
             'makeup_subject_ids.required_if' => 'Pilih minimal satu mata pelajaran untuk Susulan Khusus.',
             'makeup_subject_ids.*.distinct' => 'Pilih setiap mata pelajaran satu kali.',
@@ -858,6 +859,40 @@ class SchedulingController extends Controller
                 'mode' => $settings['makeup_mode'],
                 'message' => $message,
             ]);
+    }
+
+    public function reschedulePeriodRequiredMakeup(
+        Request $request,
+        AssessmentPeriod $assessmentPeriod,
+        PeriodMakeupScheduler $scheduler,
+    ): RedirectResponse {
+        $request->merge(['_required_makeup_period' => $assessmentPeriod->id]);
+        $settings = $request->validateWithBag('requiredMakeupReschedule', [
+            ...$this->periodMakeupWindowRules(),
+            'makeup_subject_id' => ['nullable', 'integer',
+                Rule::exists('assessment_subjects', 'subject_id')->where('assessment_period_id', $assessmentPeriod->id)],
+        ]);
+        $result = $scheduler->rescheduleRequired($assessmentPeriod, $settings, $request->user());
+        $message = match (true) {
+            $result['participants'] > 0 => "{$result['sessions']} jadwal Wajib Susulan diperbarui untuk {$result['participants']} penugasan peserta.",
+            $result['unchanged'] > 0 => 'Jadwal Wajib Susulan sudah sesuai dengan pilihan ini.',
+            default => 'Belum ada peserta yang perlu dijadwalkan ulang pada pilihan ini.',
+        };
+
+        return redirect()->to(route('scheduling.index').'#periode-'.$assessmentPeriod->id)
+            ->with('required_makeup_reschedule', ['period_id' => $assessmentPeriod->id, 'message' => $message]);
+    }
+
+    private function periodMakeupWindowRules(): array
+    {
+        return [
+            'campus_id' => ['required', Rule::exists('campuses', 'id')->where('is_active', true)],
+            'makeup_starts_on' => ['required', 'date_format:Y-m-d', 'after_or_equal:'.now()->toDateString()],
+            'makeup_ends_on' => ['required', 'date_format:Y-m-d', 'after_or_equal:makeup_starts_on'],
+            'makeup_start_time' => ['required', 'date_format:H:i'],
+            'makeup_end_time' => ['required', 'date_format:H:i', 'after:makeup_start_time'],
+            'makeup_status' => ['required', Rule::in([SessionStatus::Draft->value, SessionStatus::Published->value])],
+        ];
     }
 
     public function forceDestroyMakeup(Request $request, ExamSession $examSession, MakeupScheduleDeletion $deletion): RedirectResponse

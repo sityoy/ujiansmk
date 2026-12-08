@@ -7,6 +7,8 @@
     $mode = $makeupMode->value;
     $label = $makeupMode->label();
     $isSubject = $mode === 'subject';
+    $requiredEditOpen = ! $isSubject && ((int) old('_required_makeup_period') === $period->id
+        || session('required_makeup_reschedule.period_id') === $period->id);
     $editingMakeup = (int) old('_makeup_period') === $period->id && old('makeup_mode', 'required') === $mode;
     $makeupResult = session('period_makeup_result.period_id') === $period->id
         && session('period_makeup_result.mode') === $mode ? session('period_makeup_result.message') : null;
@@ -17,7 +19,7 @@
     $makeupSubjectId = count($scheduledSubjects) === 1 ? $scheduledSubjects[0] : null;
     $firstMakeupDate = $editingMakeup ? old('makeup_starts_on') : now()->toDateString();
 @endphp
-<details class="mt-3 rounded-xl border border-white/10 p-3" @if ($editingMakeup || $makeupResult) open @endif>
+<details class="mt-3 rounded-xl border border-white/10 p-3" @if ($editingMakeup || $makeupResult || $requiredEditOpen) open @endif>
     <summary class="cursor-pointer text-sm font-medium text-cyan-300">{{ $label }}</summary>
     @if ($isSubject)
         <p class="mt-2 text-xs text-slate-400">Jadwalkan ulang mapel yang dicentang untuk seluruh rombel, termasuk peserta yang sudah selesai, tidak hadir, atau belum sempat mengumpulkan saat sesi berakhir. Siswa terdaftar yang belum mendapat penugasan pada mapel itu ikut ditempatkan jika sesi reguler rombelnya sudah berakhir. Jawaban dan nilai lama peserta yang mendapat jadwal tersimpan di riwayat. Peserta mengerjakan ujian dari awal pada jadwal baru.</p>
@@ -77,33 +79,11 @@
                 </div>
             </fieldset>
         @endif
-        <label class="block text-xs text-slate-300">Tanggal awal susulan
-            <input type="date" name="makeup_starts_on" required value="{{ $firstMakeupDate }}" class="{{ $makeupInput }}">
-        </label>
-        <label class="block text-xs text-slate-300">Tanggal terakhir susulan
-            <input type="date" name="makeup_ends_on" required value="{{ $editingMakeup ? old('makeup_ends_on') : $firstMakeupDate }}" class="{{ $makeupInput }}">
-        </label>
-        <label class="block text-xs text-slate-300">Jam mulai harian
-            <input type="time" name="makeup_start_time" required value="{{ $editingMakeup ? old('makeup_start_time') : '08:00' }}" class="{{ $makeupInput }}">
-        </label>
-        <label class="block text-xs text-slate-300">Jam selesai harian
-            <input type="time" name="makeup_end_time" required value="{{ $editingMakeup ? old('makeup_end_time') : '14:00' }}" class="{{ $makeupInput }}">
-        </label>
-        <label class="block text-xs text-slate-300">Lokasi jadwal baru
-            <select name="campus_id" required class="{{ $makeupInput }}">
-                <option value="">Pilih lokasi</option>
-                @foreach ($campuses->where('is_active', true) as $campus)
-                    <option value="{{ $campus->id }}" @selected($editingMakeup && old('campus_id') == $campus->id)>{{ $campus->name }}</option>
-                @endforeach
-            </select>
-        </label>
-        <label class="block text-xs text-slate-300">Status jadwal baru
-            <select name="makeup_status" required class="{{ $makeupInput }}">
-                <option value="published" @selected(!$editingMakeup || old('makeup_status') === 'published')>Terbit</option>
-                <option value="draft" @selected($editingMakeup && old('makeup_status') === 'draft')>Draf</option>
-            </select>
-        </label>
+        @include('scheduling.partials.period-makeup-window')
         <button type="submit" class="rounded-xl bg-cyan-400 px-4 py-2.5 text-sm font-semibold text-slate-950 sm:col-span-2">Jadwalkan {{ $label }}</button>
     </form>
+    @if (! $isSubject && auth()->user()->role === \App\Enums\UserRole::SuperAdmin)
+        @include('scheduling.partials.required-makeup-reschedule')
+    @endif
 </details>
 @endforeach

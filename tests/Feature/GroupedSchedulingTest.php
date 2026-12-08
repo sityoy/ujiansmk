@@ -1716,6 +1716,99 @@ class GroupedSchedulingTest extends TestCase
         $this->assertDatabaseCount('exam_sessions', 8);
     }
 
+    public function test_period_required_makeup_can_be_rescheduled_for_all_subjects_and_later_for_a_new_subject(): void
+    {
+        [$components, $campus] = $this->makeComponents();
+        $first = $components[0];
+        $withMakeup = function (AssessmentSubject $component, string $startsAt) use ($campus): ExamSession {
+            $this->post(route('scheduling.sessions.store'), [
+                ...$this->scheduleData($component, $campus), 'scope' => 'class', 'starts_at' => $startsAt,
+            ])->assertSessionHasNoErrors();
+            $regular = $component->examSessions()->sole();
+            $makeup = $regular->replicate()->fill([
+                'kind' => SessionKind::Makeup, 'makeup_mode' => MakeupMode::Required,
+                'source_session_id' => $regular->id, 'schedule_group_id' => null, 'room_name' => 'Lab 1',
+                'starts_at' => '2026-11-12 08:00:00', 'ends_at' => '2026-11-12 09:15:00',
+            ]);
+            $makeup->save();
+            $regular->assignments()->update(['exam_session_id' => $makeup->id]);
+
+            return $makeup;
+        };
+        $newSubject = function (string $code) use ($first): AssessmentSubject {
+            $subject = Subject::create(['code' => $code, 'name' => $code, 'is_active' => true]);
+            $component = $first->replicate()->fill(['subject_id' => $subject->id]);
+            $component->save();
+
+            return $component;
+        };
+        $firstMakeup = $withMakeup($first, '2026-11-11 08:00');
+        $secondMakeup = $withMakeup($newSubject('BIO'), '2026-11-11 10:00');
+        $firstPending = $firstMakeup->assignments()->sole();
+        $secondPending = $secondMakeup->assignments()->sole();
+        $otherStudent = Student::create([
+            'school_class_id' => $first->school_class_id, 'student_number' => 'WORKING',
+            'full_name' => 'Peserta sedang mengerjakan', 'is_active' => true,
+        ]);
+        $working = $firstMakeup->assignments()->create([
+            'assessment_subject_id' => $first->id, 'student_id' => $otherStudent->id,
+            'status' => AssignmentStatus::Started, 'assigned_at' => now(),
+        ]);
+        $this->travelTo(now()->addDay()->setTime(8, 30));
+        $attempt = $working->attempt()->create([
+            'status' => AttemptStatus::InProgress, 'started_at' => now()->subMinutes(10),
+            'device_session_hash' => str_repeat('c', 64),
+        ]);
+
+        $route = route('scheduling.periods.required-makeup.update', $first->assessmentPeriod);
+        $data = [
+            'campus_id' => $campus->id, 'makeup_status' => 'published',
+            'makeup_starts_on' => '2026-11-13', 'makeup_ends_on' => '2026-11-13',
+            'makeup_start_time' => '08:00', 'makeup_end_time' => '12:00',
+        ];
+        $this->get(route('scheduling.index'))->assertOk()
+            ->assertSee('Semua mapel yang sudah dijadwalkan')->assertSee($route, false);
+        $admin = auth()->user();
+        $this->actingAs(User::factory()->create(['role' => UserRole::Committee]))->patch($route, $data)->assertForbidden();
+        $this->actingAs($admin)->patch($route, [...$data, 'makeup_end_time' => '10:00'])
+            ->assertSessionHasErrors(['makeup_end_time'], null, 'requiredMakeupReschedule');
+        $this->assertSame($firstMakeup->id, $firstPending->fresh()->exam_session_id);
+        $this->assertSame($secondMakeup->id, $secondPending->fresh()->exam_session_id);
+        $this->assertDatabaseCount('exam_sessions', 4);
+
+        $this->patch($route, $data)->assertSessionHasNoErrors()
+            ->assertSessionHas('required_makeup_reschedule.message', '2 jadwal Wajib Susulan diperbarui untuk 2 penugasan peserta.');
+        $this->assertSame($firstMakeup->id, $working->fresh()->exam_session_id);
+        $this->assertSame(AttemptStatus::InProgress, $attempt->fresh()->status);
+        $this->assertSame('2026-11-12 09:15', $firstMakeup->fresh()->ends_at->format('Y-m-d H:i'));
+        $firstTarget = $firstPending->fresh()->examSession;
+        $secondTarget = $secondPending->fresh()->examSession;
+        $this->assertNotSame($firstMakeup->id, $firstTarget->id);
+        $this->assertSame($secondMakeup->id, $secondTarget->id);
+        $this->assertSame('2026-11-13 08:00', $firstTarget->starts_at->format('Y-m-d H:i'));
+        $this->assertSame('2026-11-13 09:15', $secondTarget->starts_at->format('Y-m-d H:i'));
+        $this->assertSame('Lab 1', $firstTarget->room_name);
+        $this->patch($route, $data)->assertSessionHasNoErrors()
+            ->assertSessionHas('required_makeup_reschedule.message', 'Jadwal Wajib Susulan sudah sesuai dengan pilihan ini.');
+        $this->assertDatabaseCount('exam_sessions', 5);
+
+        $third = $newSubject('SEJ');
+        $this->post(route('scheduling.sessions.store'), [
+            ...$this->scheduleData($third, $campus), 'scope' => 'class', 'starts_at' => '2026-11-11 12:00',
+        ])->assertSessionHasNoErrors();
+        $this->post(route('scheduling.periods.makeup', $first->assessmentPeriod), [
+            ...$data, 'makeup_mode' => 'required', 'makeup_start_time' => '14:00', 'makeup_end_time' => '16:00',
+        ])->assertSessionHasNoErrors();
+        $thirdMakeup = $third->examSessions()->where('makeup_mode', MakeupMode::Required)->sole();
+        $this->assertSame('2026-11-13 14:00', $thirdMakeup->starts_at->format('Y-m-d H:i'));
+        $assignmentCount = ExamAssignment::query()->count();
+        $this->get(route('scheduling.index'))->assertOk()->assertSee('SEJ · SEJ');
+        $this->patch($route, [...$data, 'makeup_subject_id' => $third->subject_id])->assertSessionHasNoErrors();
+        $this->assertSame('2026-11-13 10:30', $thirdMakeup->fresh()->starts_at->format('Y-m-d H:i'));
+        $this->assertSame($firstTarget->id, $firstPending->fresh()->exam_session_id);
+        $this->assertDatabaseCount('exam_assignments', $assignmentCount);
+    }
+
     private function scheduleData(AssessmentSubject $component, Campus $campus): array
     {
         return [
